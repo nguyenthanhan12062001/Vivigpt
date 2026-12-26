@@ -99,17 +99,55 @@
     <string name="msg_version_counter">%1$d/%2$d</string>
     <string name="msg_quote_reply">Quote reply</string>
     <string name="msg_open_source">Open source link</string>
+    <string name="msg_table_header_default">Quick comparison</string>
+    <string name="msg_table_swipe_hint">Swipe sideways to see all columns</string>
+    <string name="msg_answer_outline">Sections</string>
+    <string name="msg_actions_title">Your message</string>
+    <string name="msg_edit_and_resend">Edit in composer</string>
+    <string name="chat_dig_deeper">Dig deeper</string>
+    <string name="slash_menu_title">Quick commands</string>
+    <string name="slash_btw_sub">Ask a quick aside without cluttering chat</string>
+    <string name="slash_deep_sub">Switch web search to Deep Search</string>
+    <string name="slash_improve_sub">Rewrite your draft prompt clearly</string>
+    <string name="slash_models_sub">Choose AI provider or offline model</string>
+    <string name="slash_clear_sub">Start fresh in this conversation</string>
+    <string name="rich_show_data">Show data table</string>
+    <string name="rich_hide_data">Hide data table</string>
+    <string name="rich_chart_tap_hint">Tap a bar or point to inspect</string>
+    <string name="rich_steps_progress">%1$d/%2$d completed</string>
+    <string name="rich_options_title">Suggested options</string>
+    <string name="rich_followups_label">Follow-up</string>
+    <string name="chat_retry_reply">Retry now</string>
+    <string name="chat_personalize_default_desc">Balanced answers for daily tasks and research</string>
+    <string name="chat_personalize_concise_desc">Direct facts with minimal filler</string>
+    <string name="chat_personalize_tutor_desc">Step-by-step explanations with examples</string>
+    <string name="chat_personalize_coder_desc">Architecture trade-offs and clean code focus</string>
+    <string name="tips_label">Tip</string>
+    <string name="tips_dismiss">Dismiss tip</string>
+    <string name="tips_hide_session">Hide tips</string>
+    <string name="tip_btw">Need a quick clarification mid-thread? Type /btw or tap + to ask without cluttering chat.</string>
+    <string name="tip_search_depth">Tap the globe icon in the top bar to switch Search Depth between Instant, Deep Search, and Max Research.</string>
+    <string name="tip_memory">Enable Universal Memory in Settings so ViviGpt automatically remembers your preferences across conversations.</string>
+    <string name="tip_versions">Regenerated answers keep every draft — use the &lt; 1/2 &gt; pager below any reply to compare them.</string>
+    <string name="tip_improve_prompt">Tap the sparkle icon inside the message bar to polish your draft before sending.</string>
+    <string name="tip_voice_tts">Use the microphone for hands-free voice input or the speaker button under any answer to listen aloud.</string>
 
     <!-- Side Question (/btw) & Saved Answers -->
     <string name="btw_title">Side Question (/btw)</string>
     <string name="btw_subtitle">Ask a quick aside without cluttering the main thread.</string>
     <string name="btw_input_hint">Ask a side question…</string>
     <string name="btw_ask">Ask</string>
+    <string name="btw_clear">Clear</string>
+    <string name="btw_private_badge">Private aside</string>
     <string name="saved_answers_title">Saved Answers</string>
     <string name="saved_answers_empty">No saved answers yet. Tap the bookmark icon below any reply to save it here.</string>
 
     <!-- Prompt Improvement -->
     <string name="improve_title">Improved Prompt</string>
+    <string name="improve_note">Your original draft stays safe until you tap Use improved prompt.</string>
+    <string name="improve_original_label">Original draft</string>
+    <string name="improve_result_label">Suggested rewrite</string>
+    <string name="improve_retry">Try again</string>
     <string name="improve_apply">Use improved prompt</string>
     <string name="improve_cancel">Keep original</string>
 
@@ -235,6 +273,13 @@
     <string name="memory_empty">No memories stored yet.</string>
     <string name="memory_delete">Delete memory</string>
     <string name="memory_pin">Pin memory</string>
+    <string name="memory_map_open">Memory Map</string>
+    <string name="memory_map_desc">Explore connected facts and notes visually</string>
+    <string name="memory_map_title">Memory Constellation</string>
+    <string name="memory_map_hint">Drag to pan · Pinch to zoom · Tap any node</string>
+    <string name="memory_map_links_count">%1$d connections</string>
+    <string name="msg_prev_version">Previous answer version</string>
+    <string name="msg_next_version">Next answer version</string>
 
     <!-- Stats Screen -->
     <string name="stats_title">Usage &amp; Statistics</string>
@@ -247,6 +292,9 @@
     <string name="stats_input_tokens">Input Tokens</string>
     <string name="stats_output_tokens">Output Tokens</string>
     <string name="stats_cache_hit">Cache Reads</string>
+    <string name="stats_cache_hit_rate">Cache hit rate</string>
+    <string name="stats_sort_tokens">By Tokens</string>
+    <string name="stats_sort_requests">By Requests</string>
     <string name="stats_by_provider">By AI Model</string>
     <string name="stats_empty">Send a message to start tracking token usage locally.</string>
 

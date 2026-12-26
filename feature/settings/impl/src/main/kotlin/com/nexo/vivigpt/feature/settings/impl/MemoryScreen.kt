@@ -1,0 +1,468 @@
+package com.nexo.vivigpt.feature.settings.impl
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nexo.vivigpt.core.designsystem.R
+import com.nexo.vivigpt.core.designsystem.components.ViviAmbientBackground
+import com.nexo.vivigpt.core.designsystem.components.ViviGlassCard
+import com.nexo.vivigpt.core.designsystem.components.ViviScallopShape
+import com.nexo.vivigpt.core.designsystem.components.ViviSubScreenTopBar
+import com.nexo.vivigpt.core.model.MemoryCategory
+import com.nexo.vivigpt.core.model.MemoryEntry
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MemoryScreen(
+    viewModel: SettingsViewModel,
+    onBack: () -> Unit,
+) {
+    BackHandler(onBack = onBack)
+
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+    var noteDraft by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
+    var showMap by remember { mutableStateOf(false) }
+    val expandedGroups = remember {
+        mutableStateMapOf<MemoryCategory, Boolean>().apply {
+            MemoryCategory.entries.forEach { put(it, true) }
+        }
+    }
+    val grouped = remember(state.memories) {
+        MemoryCategory.entries.mapNotNull { cat ->
+            val entries = state.memories.filter { it.category == cat }
+            if (entries.isEmpty()) null else cat to entries
+        }
+    }
+
+    ViviAmbientBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0),
+            topBar = {
+                ViviSubScreenTopBar(
+                    title = stringResource(R.string.memory_title),
+                    onBack = onBack,
+                    actions = {
+                        if (state.memories.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showMap = true },
+                                modifier = Modifier.testTag("open_memory_map_button"),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Hub,
+                                    contentDescription = stringResource(R.string.memory_map_open),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    },
+                )
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 820.dp)
+                        .testTag("memory_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    item {
+                        ViviGlassCard(shape = RoundedCornerShape(22.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Psychology,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary,
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = stringResource(R.string.memory_enable_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.memory_enable_sub),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                Switch(
+                                    checked = state.settings.memoryEnabled,
+                                    onCheckedChange = { viewModel.onEvent(SettingsUiEvent.SetMemoryEnabled(it)) },
+                                    modifier = Modifier.testTag("memory_enable_switch"),
+                                )
+                            }
+                        }
+                    }
+
+                    if (state.memories.isNotEmpty()) {
+                        item {
+                            MemoryMapBanner(onClick = { showMap = true })
+                        }
+                    }
+
+                    item {
+                        ViviGlassCard(shape = RoundedCornerShape(22.dp)) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                OutlinedTextField(
+                                    value = noteDraft,
+                                    onValueChange = { noteDraft = it },
+                                    placeholder = { Text(stringResource(R.string.memory_add_hint)) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("memory_input_field"),
+                                    maxLines = 3,
+                                    shape = RoundedCornerShape(16.dp),
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    MemoryCategory.entries.forEach { cat ->
+                                        FilterChip(
+                                            selected = selectedCategory == cat,
+                                            onClick = { selectedCategory = cat },
+                                            label = { Text(cat.name) },
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = {
+                                        viewModel.onEvent(SettingsUiEvent.AddMemory(noteDraft, selectedCategory))
+                                        noteDraft = ""
+                                    },
+                                    enabled = noteDraft.isNotBlank(),
+                                    modifier = Modifier
+                                        .align(Alignment.End)
+                                        .testTag("memory_add_button"),
+                                ) {
+                                    Text(stringResource(R.string.memory_add_button))
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.memories.isEmpty()) {
+                        item {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 36.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                Icon(
+                                    Icons.Outlined.Psychology,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                    modifier = Modifier.size(48.dp),
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    text = stringResource(R.string.memory_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center,
+                                )
+                            }
+                        }
+                    } else {
+                        grouped.forEach { (category, entries) ->
+                            item(key = "group_${category.name}") {
+                                val open = expandedGroups[category] != false
+                                val accent = categoryWheelColor(category)
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    MemoryCategoryHeader(
+                                        category = category,
+                                        count = entries.size,
+                                        accent = accent,
+                                        open = open,
+                                        onToggle = { expandedGroups[category] = !open },
+                                    )
+                                    AnimatedVisibility(visible = open) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            entries.forEach { entry ->
+                                                MemoryRowCard(
+                                                    entry = entry,
+                                                    accent = accent,
+                                                    onTogglePin = { viewModel.onEvent(SettingsUiEvent.TogglePinMemory(entry.id)) },
+                                                    onDelete = { viewModel.onEvent(SettingsUiEvent.DeleteMemory(entry.id)) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showMap) {
+        MemoryConstellationDialog(
+            memories = state.memories,
+            onDismiss = { showMap = false },
+        )
+    }
+}
+
+@Composable
+private fun MemoryMapBanner(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(22.dp),
+        color = scheme.primaryContainer,
+        contentColor = scheme.onPrimaryContainer,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 64.dp)
+            .testTag("memory_map_banner"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .background(scheme.primary, ViviScallopShape()),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Hub,
+                    contentDescription = null,
+                    tint = scheme.onPrimary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.memory_map_open),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = stringResource(R.string.memory_map_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onPrimaryContainer.copy(alpha = 0.82f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, contentDescription = null)
+        }
+    }
+}
+
+@Composable
+private fun MemoryCategoryHeader(
+    category: MemoryCategory,
+    count: Int,
+    accent: Color,
+    open: Boolean,
+    onToggle: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val rotation by animateFloatAsState(if (open) 0f else -90f, label = "groupChevron")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .background(accent.copy(alpha = 0.2f), ViviScallopShape()),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Folder,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            text = category.name,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = scheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Surface(
+            shape = CircleShape,
+            color = scheme.surfaceContainerHighest,
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+            )
+        }
+        Icon(
+            imageVector = Icons.Outlined.ExpandMore,
+            contentDescription = null,
+            tint = scheme.onSurfaceVariant,
+            modifier = Modifier.rotate(rotation),
+        )
+    }
+}
+
+@Composable
+private fun MemoryRowCard(
+    entry: MemoryEntry,
+    accent: Color,
+    onTogglePin: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    ViviGlassCard(shape = RoundedCornerShape(20.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(accent, CircleShape),
+            )
+            Text(
+                text = entry.content,
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onTogglePin) {
+                Icon(
+                    imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                    contentDescription = stringResource(R.string.memory_pin),
+                    tint = if (entry.isPinned) scheme.primary else scheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = stringResource(R.string.memory_delete),
+                    tint = scheme.error,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Generates distinct category hues spaced by the golden angle from the active
+ * Material 3 primary color so neighboring groups stay visually distinct.
+ */
+@Composable
+private fun categoryWheelColor(category: MemoryCategory): Color {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = (0.299f * scheme.surface.red + 0.587f * scheme.surface.green + 0.114f * scheme.surface.blue) < 0.5f
+    val idx = category.ordinal
+    return remember(scheme.primary, isDark, idx) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(scheme.primary.toArgb(), hsv)
+        val hue = (hsv[0] + idx * 137.508f) % 360f
+        Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(hue, if (isDark) 0.48f else 0.64f, if (isDark) 0.94f else 0.72f),
+            ),
+        )
+    }
+}

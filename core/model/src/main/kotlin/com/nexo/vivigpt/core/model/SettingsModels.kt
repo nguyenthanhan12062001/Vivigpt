@@ -58,6 +58,8 @@ data class AppSettingsState(
     val memoryEnabled: Boolean = true,
     val biometricLockEnabled: Boolean = false,
     val personalizationId: String = "default",
+    val searchProvider: String = "keyless",
+    val searchApiKey: String = "",
 )
 
 @Serializable
@@ -81,6 +83,32 @@ data class LocalModelSpec(
     val speedMbPerSec: Float = 0f,
     val state: LocalModelDownloadState = LocalModelDownloadState.NOT_DOWNLOADED,
     val localFilePath: String? = null,
+    val downloadUrl: String? = null,
+    val architecture: String = "",
+    val ggufVersion: Int = 0,
+    val tensorCount: Long = 0L,
+)
+
+@Serializable
+data class HuggingFaceModelCandidate(
+    val repoId: String,
+    val fileName: String,
+    val downloadUrl: String,
+    val sizeBytes: Long,
+    val downloads: Long = 0L,
+    val likes: Long = 0L,
+)
+
+@Serializable
+data class GgufInspection(
+    val valid: Boolean,
+    val version: Int = 0,
+    val tensorCount: Long = 0L,
+    val kvCount: Long = 0L,
+    val architecture: String = "",
+    val modelName: String = "",
+    val contextLength: Int = 0,
+    val error: String? = null,
 )
 
 @Serializable

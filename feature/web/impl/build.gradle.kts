@@ -29,6 +29,7 @@ dependencies {
   implementation(project(":feature:web:api"))
 
   implementation(platform(libs.androidx.compose.bom))
+  implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.graphics)
@@ -39,5 +40,7 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
   implementation(libs.kotlinx.coroutines.android)
+  implementation(libs.kotlinx.serialization.json)
+  implementation(libs.okhttp)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

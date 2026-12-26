@@ -99,17 +99,55 @@
     <string name="msg_version_counter">%1$d/%2$d</string>
     <string name="msg_quote_reply">Trích dẫn trả lời</string>
     <string name="msg_open_source">Mở liên kết nguồn</string>
+    <string name="msg_table_header_default">So sánh nhanh</string>
+    <string name="msg_table_swipe_hint">Vuốt ngang để xem toàn bộ cột</string>
+    <string name="msg_answer_outline">Mục lục</string>
+    <string name="msg_actions_title">Tin nhắn của bạn</string>
+    <string name="msg_edit_and_resend">Sửa trong ô nhập</string>
+    <string name="chat_dig_deeper">Tìm hiểu sâu hơn</string>
+    <string name="slash_menu_title">Lệnh nhanh</string>
+    <string name="slash_btw_sub">Hỏi nhanh bên lề không làm loãng hội thoại</string>
+    <string name="slash_deep_sub">Chuyển tìm kiếm web sang Tìm kiếm sâu</string>
+    <string name="slash_improve_sub">Viết lại câu hỏi rõ ràng, đầy đủ hơn</string>
+    <string name="slash_models_sub">Chọn mô hình AI online hoặc offline</string>
+    <string name="slash_clear_sub">Làm mới cuộc trò chuyện hiện tại</string>
+    <string name="rich_show_data">Xem bảng số liệu</string>
+    <string name="rich_hide_data">Ẩn bảng số liệu</string>
+    <string name="rich_chart_tap_hint">Chạm vào cột hoặc điểm để xem chi tiết</string>
+    <string name="rich_steps_progress">Hoàn thành %1$d/%2$d</string>
+    <string name="rich_options_title">Tùy chọn gợi ý</string>
+    <string name="rich_followups_label">Hỏi tiếp</string>
+    <string name="chat_retry_reply">Thử lại ngay</string>
+    <string name="chat_personalize_default_desc">Câu trả lời cân bằng cho công việc và tra cứu hằng ngày</string>
+    <string name="chat_personalize_concise_desc">Đi thẳng vào trọng tâm, ít rườm rà</string>
+    <string name="chat_personalize_tutor_desc">Giải thích từng bước dễ hiểu kèm ví dụ</string>
+    <string name="chat_personalize_coder_desc">Tập trung kiến trúc, edge case và code sạch</string>
+    <string name="tips_label">Mẹo nhỏ</string>
+    <string name="tips_dismiss">Đóng mẹo</string>
+    <string name="tips_hide_session">Ẩn mẹo</string>
+    <string name="tip_btw">Cần hỏi nhanh chi tiết bên lề? Gõ /btw hoặc nhấn dấu + mà không làm loãng mạch chính.</string>
+    <string name="tip_search_depth">Chạm biểu tượng quả địa cầu ở thanh trên để đổi độ sâu tìm kiếm từ Tức thì tới Nghiên cứu sâu.</string>
+    <string name="tip_memory">Bật Trí nhớ dài hạn trong Cài đặt để ViviGpt tự ghi nhớ sở thích xuyên suốt các hội thoại.</string>
+    <string name="tip_versions">Khi tạo lại câu trả lời, mọi phiên bản đều được giữ lại — dùng nút &lt; 1/2 &gt; để chuyển qua lại.</string>
+    <string name="tip_improve_prompt">Nhấn biểu tượng tia sáng cạnh ô nhập để trau chuốt câu hỏi rõ nghĩa hơn trước khi gửi.</string>
+    <string name="tip_voice_tts">Dùng micro để nhập giọng nói rảnh tay hoặc nhấn nút loa dưới câu trả lời để nghe đọc thành tiếng.</string>
 
     <!-- Side Question (/btw) & Saved Answers -->
     <string name="btw_title">Hỏi nhanh bên lề (/btw)</string>
     <string name="btw_subtitle">Hỏi nhanh một chi tiết mà không làm loãng mạch hội thoại chính.</string>
     <string name="btw_input_hint">Nhập câu hỏi bên lề…</string>
     <string name="btw_ask">Hỏi ngay</string>
+    <string name="btw_clear">Xóa</string>
+    <string name="btw_private_badge">Nhánh hỏi riêng</string>
     <string name="saved_answers_title">Câu trả lời đã lưu</string>
     <string name="saved_answers_empty">Chưa có câu trả lời nào được lưu. Nhấn biểu tượng dấu trang dưới câu trả lời để lưu.</string>
 
     <!-- Prompt Improvement -->
     <string name="improve_title">Câu hỏi đã tối ưu</string>
+    <string name="improve_note">Bản nháp gốc được giữ nguyên cho đến khi bạn nhấn Dùng câu hỏi này.</string>
+    <string name="improve_original_label">Bản nháp gốc</string>
+    <string name="improve_result_label">Bản đề xuất</string>
+    <string name="improve_retry">Thử lại</string>
     <string name="improve_apply">Dùng câu hỏi này</string>
     <string name="improve_cancel">Giữ nguyên bản gốc</string>
 
@@ -235,6 +273,13 @@
     <string name="memory_empty">Chưa có ghi chú trí nhớ nào.</string>
     <string name="memory_delete">Xóa ghi chú</string>
     <string name="memory_pin">Ghim ghi chú</string>
+    <string name="memory_map_open">Bản đồ trí nhớ</string>
+    <string name="memory_map_desc">Khám phá trực quan mạng lưới ghi chú liên kết</string>
+    <string name="memory_map_title">Mạng lưới trí nhớ</string>
+    <string name="memory_map_hint">Kéo để di chuyển · Chụm để phóng to · Chạm nút để xem</string>
+    <string name="memory_map_links_count">%1$d liên kết</string>
+    <string name="msg_prev_version">Phiên bản câu trả lời trước</string>
+    <string name="msg_next_version">Phiên bản câu trả lời tiếp theo</string>
 
     <!-- Stats Screen -->
     <string name="stats_title">Thống kê sử dụng</string>
@@ -247,6 +292,9 @@
     <string name="stats_input_tokens">Token đầu vào</string>
     <string name="stats_output_tokens">Token đầu ra</string>
     <string name="stats_cache_hit">Đọc từ Cache</string>
+    <string name="stats_cache_hit_rate">Tỷ lệ trúng Cache</string>
+    <string name="stats_sort_tokens">Theo Token</string>
+    <string name="stats_sort_requests">Theo lượt gọi</string>
     <string name="stats_by_provider">Theo mô hình AI</string>
     <string name="stats_empty">Hãy gửi tin nhắn để bắt đầu ghi nhận thống kê token trên máy.</string>
 

@@ -31,6 +31,7 @@ dependencies {
   implementation(project(":feature:web:api"))
 
   implementation(platform(libs.androidx.compose.bom))
+  implementation(libs.androidx.activity.compose)
   implementation(libs.androidx.appcompat)
   implementation(libs.androidx.core.ktx)
   implementation(libs.androidx.compose.ui)

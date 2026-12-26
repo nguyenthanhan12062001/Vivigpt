@@ -106,6 +106,23 @@ internal fun ChatComposerDock(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        ChatRunTipHost(
+            isGenerating = state.isGenerating,
+            settings = state.settings,
+        )
+        ComposerSlashMenu(
+            rawInput = state.composerText,
+            onSelect = { cmd ->
+                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                when (cmd) {
+                    QuickSlashCommand.BTW -> onEvent(ChatUiEvent.SetSideQuestionOpen(true))
+                    QuickSlashCommand.DEEP -> onEvent(ChatUiEvent.SetSearchDepth(com.nexo.vivigpt.core.model.SearchDepth.DEEP))
+                    QuickSlashCommand.IMPROVE -> onEvent(ChatUiEvent.RequestImprovePrompt)
+                    QuickSlashCommand.MODELS -> onEvent(ChatUiEvent.SetModelPickerOpen(true))
+                    QuickSlashCommand.CLEAR -> onEvent(ChatUiEvent.ClearCurrentSession)
+                }
+            },
+        )
         if (state.showOfflineWebSearchToggle) {
             val enabled = state.settings.offlineWebSearchToggleInChat
             Surface(
@@ -468,13 +485,13 @@ internal fun ModelPickerSheet(
             Spacer(Modifier.height(4.dp))
 
             Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = glass.glassSurfaceElevated,
-                border = BorderStroke(1.dp, glass.glassBorder),
+                shape = RoundedCornerShape(50),
+                color = ViviIndigo.copy(alpha = 0.24f),
+                border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(50))
                     .clickable {
                         onDismiss()
                         onManageLocalModels()
@@ -571,97 +588,3 @@ private fun PathwayPickerRow(
     }
 }
 
-@Composable
-internal fun SideQuestionDialog(
-    state: ChatUiState,
-    onEvent: (ChatUiEvent) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = { onEvent(ChatUiEvent.SetSideQuestionOpen(false)) },
-        title = { Text(stringResource(R.string.btw_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.btw_subtitle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                OutlinedTextField(
-                    value = state.sideQuestionInput,
-                    onValueChange = { onEvent(ChatUiEvent.SideQuestionInputChanged(it)) },
-                    placeholder = { Text(stringResource(R.string.btw_input_hint)) },
-                    modifier = Modifier.fillMaxWidth(),
-                    maxLines = 3,
-                )
-                if (state.isSideQuestionLoading) {
-                    ViviDotLoading()
-                }
-                if (state.sideQuestionAnswer.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    ) {
-                        Text(
-                            text = state.sideQuestionAnswer,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.padding(12.dp),
-                        )
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onEvent(ChatUiEvent.SubmitSideQuestion) },
-                enabled = state.sideQuestionInput.isNotBlank() && !state.isSideQuestionLoading,
-            ) {
-                Text(stringResource(R.string.btw_ask))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = { onEvent(ChatUiEvent.SetSideQuestionOpen(false)) }) {
-                Text(stringResource(R.string.nav_back))
-            }
-        },
-    )
-}
-
-@Composable
-internal fun PromptImproveDialog(
-    state: ChatUiState,
-    onEvent: (ChatUiEvent) -> Unit,
-) {
-    AlertDialog(
-        onDismissRequest = { onEvent(ChatUiEvent.DismissImprovedPrompt) },
-        title = { Text(stringResource(R.string.improve_title)) },
-        text = {
-            if (state.isPromptImproving && state.improvedPromptDraft.isBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ViviDotLoading()
-                    Text(stringResource(R.string.msg_thinking_live))
-                }
-            } else {
-                Text(
-                    text = state.improvedPromptDraft,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onEvent(ChatUiEvent.ApplyImprovedPrompt) },
-                enabled = state.improvedPromptDraft.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.improve_apply))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = { onEvent(ChatUiEvent.DismissImprovedPrompt) }) {
-                Text(stringResource(R.string.improve_cancel))
-            }
-        },
-    )
-}

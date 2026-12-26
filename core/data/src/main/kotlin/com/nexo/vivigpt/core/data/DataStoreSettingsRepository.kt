@@ -60,6 +60,8 @@ class DataStoreSettingsRepository(
             memoryEnabled = prefs[KEY_MEMORY_ENABLED] ?: true,
             biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
             personalizationId = prefs[KEY_PERSONALIZATION] ?: "default",
+            searchProvider = prefs[KEY_SEARCH_PROVIDER] ?: "keyless",
+            searchApiKey = prefs[KEY_SEARCH_API_KEY].orEmpty(),
         )
     }
 
@@ -147,6 +149,14 @@ class DataStoreSettingsRepository(
         context.viviSettingsDataStore.edit { it[KEY_OFFLINE_WEB_CHAT_TOGGLE] = enabled }
     }
 
+    override suspend fun setSearchProvider(providerId: String) {
+        context.viviSettingsDataStore.edit { it[KEY_SEARCH_PROVIDER] = providerId }
+    }
+
+    override suspend fun setSearchApiKey(key: String) {
+        context.viviSettingsDataStore.edit { it[KEY_SEARCH_API_KEY] = key.trim() }
+    }
+
     override suspend fun setVoiceEngine(engine: VoiceEngine) {
         context.viviSettingsDataStore.edit { it[KEY_VOICE_ENGINE] = engine.name }
     }
@@ -189,6 +199,8 @@ class DataStoreSettingsRepository(
         val KEY_KEYLESS_SEARCH = booleanPreferencesKey("keyless_search")
         val KEY_ALLOW_OFFLINE_WEB = booleanPreferencesKey("allow_offline_web")
         val KEY_OFFLINE_WEB_CHAT_TOGGLE = booleanPreferencesKey("offline_web_chat_toggle")
+        val KEY_SEARCH_PROVIDER = stringPreferencesKey("search_provider")
+        val KEY_SEARCH_API_KEY = stringPreferencesKey("search_api_key")
         val KEY_VOICE_ENGINE = stringPreferencesKey("voice_engine")
         val KEY_GROQ_KEY = stringPreferencesKey("groq_key")
         val KEY_TTS_RATE = floatPreferencesKey("tts_rate")

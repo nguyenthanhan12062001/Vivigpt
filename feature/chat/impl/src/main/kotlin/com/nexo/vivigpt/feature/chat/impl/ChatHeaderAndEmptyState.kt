@@ -1,6 +1,7 @@
 package com.nexo.vivigpt.feature.chat.impl
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -68,9 +69,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -403,6 +407,10 @@ internal fun ViviChatEmptyState(
                     val activePreset = PersonalizationPresets.all
                         .firstOrNull { it.id == state.settings.personalizationId }
                         ?: PersonalizationPresets.all.first()
+                    val chevronRotation by animateFloatAsState(
+                        targetValue = if (personaMenuOpen) 180f else 0f,
+                        label = "personaChevron",
+                    )
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = glass.glassSurfaceElevated,
@@ -437,22 +445,59 @@ internal fun ViviChatEmptyState(
                                 imageVector = Icons.Filled.KeyboardArrowDown,
                                 contentDescription = null,
                                 tint = scheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation },
                             )
                         }
                     }
                     DropdownMenu(
                         expanded = personaMenuOpen,
                         onDismissRequest = { personaMenuOpen = false },
+                        shape = RoundedCornerShape(20.dp),
+                        containerColor = scheme.surfaceContainerHigh,
                     ) {
                         PersonalizationPresets.all.forEach { preset ->
+                            val selected = state.settings.personalizationId == preset.id
                             DropdownMenuItem(
-                                text = { Text(localizedPersonalizeName(preset.id)) },
-                                trailingIcon = {
-                                    if (state.settings.personalizationId == preset.id) {
-                                        Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+                                text = {
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = localizedPersonalizeName(preset.id),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) scheme.onSecondaryContainer else scheme.onSurface,
+                                        )
+                                        Text(
+                                            text = localizedPersonalizeDesc(preset.id),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (selected) {
+                                                scheme.onSecondaryContainer.copy(alpha = 0.8f)
+                                            } else {
+                                                scheme.onSurfaceVariant
+                                            },
+                                        )
                                     }
                                 },
+                                trailingIcon = {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            tint = scheme.onSecondaryContainer,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .then(
+                                        if (selected) {
+                                            Modifier.background(scheme.secondaryContainer.copy(alpha = 0.72f))
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
                                 onClick = {
                                     personaMenuOpen = false
                                     onEvent(ChatUiEvent.SetPersonalization(preset.id))
@@ -517,61 +562,74 @@ internal fun ViviChatEmptyState(
                             ) {
                                 pair.forEachIndexed { colIdx, (icon, label, prompt) ->
                                     val idx = rowIdx * 2 + colIdx
-                                    val shape = starterExpressiveShape(idx)
                                     val accent = starterTintColor(idx)
+                                    val waveWash = starterWaveWash(idx)
                                     ViviGlassCard(
                                         modifier = Modifier
                                             .weight(1f)
                                             .fillMaxHeight()
-                                            .heightIn(min = 104.dp)
+                                            .heightIn(min = 108.dp)
                                             .testTag("starter_card_$idx"),
-                                        shape = RoundedCornerShape(24.dp),
+                                        shape = RoundedCornerShape(22.dp),
+                                        containerColor = glass.glassSurfaceElevated,
+                                        borderColor = accent.copy(alpha = 0.24f),
                                         onClick = { onEvent(ChatUiEvent.PrefillPrompt(prompt)) },
                                     ) {
-                                        Column(
+                                        Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .padding(16.dp),
-                                            verticalArrangement = Arrangement.SpaceBetween,
+                                                .drawBehind {
+                                                    val w = size.width
+                                                    val h = size.height
+                                                    drawRect(
+                                                        brush = Brush.linearGradient(
+                                                            colors = listOf(
+                                                                accent.copy(alpha = 0.14f),
+                                                                Color.Transparent,
+                                                            ),
+                                                        ),
+                                                    )
+                                                    val wave = Path().apply {
+                                                        moveTo(w * 0.42f, h)
+                                                        quadraticTo(w * 0.62f, h * 0.46f, w, h * 0.36f)
+                                                        lineTo(w, h)
+                                                        close()
+                                                    }
+                                                    drawPath(wave, color = waveWash)
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
                                         ) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
+                                            Column(
+                                                modifier = Modifier.fillMaxSize(),
+                                                verticalArrangement = Arrangement.SpaceBetween,
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(40.dp)
-                                                        .background(accent.copy(alpha = 0.16f), shape),
-                                                    contentAlignment = Alignment.Center,
+                                                Icon(
+                                                    imageVector = icon,
+                                                    contentDescription = null,
+                                                    tint = accent,
+                                                    modifier = Modifier.size(30.dp),
+                                                )
+                                                Spacer(Modifier.height(14.dp))
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                 ) {
+                                                    Text(
+                                                        text = label,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f),
+                                                    )
                                                     Icon(
-                                                        imageVector = icon,
+                                                        imageVector = Icons.Outlined.ChevronRight,
                                                         contentDescription = null,
-                                                        tint = accent,
+                                                        tint = scheme.onSurface.copy(alpha = 0.7f),
                                                         modifier = Modifier.size(20.dp),
                                                     )
                                                 }
-                                            }
-                                            Spacer(Modifier.height(12.dp))
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Outlined.ChevronRight,
-                                                    contentDescription = null,
-                                                    tint = scheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
                                             }
                                         }
                                     }
@@ -613,18 +671,18 @@ internal fun ViviChatEmptyState(
     }
 }
 
-private fun starterExpressiveShape(index: Int): Shape = when (index % 4) {
-    0 -> ViviScallopShape(lobes = 4, depthFraction = 0.14f)
-    1 -> ViviScallopShape(lobes = 8, depthFraction = 0.12f)
-    2 -> ViviScallopShape(lobes = 4, depthFraction = 0.22f)
-    else -> ViviScallopShape(lobes = 6, depthFraction = 0.15f)
+private fun starterTintColor(index: Int): Color = when (index % 4) {
+    0 -> Color(0xFFB388FF)
+    1 -> Color(0xFF60D5FF)
+    2 -> Color(0xFF4CE0B3)
+    else -> Color(0xFF9F7AEA)
 }
 
-private fun starterTintColor(index: Int): Color = when (index % 4) {
-    0 -> ViviViolet
-    1 -> Color(0xFF38BDF8)
-    2 -> ViviCyan
-    else -> ViviIndigo
+private fun starterWaveWash(index: Int): Color = when (index % 4) {
+    0 -> Color(0xFF6C4AE8).copy(alpha = 0.24f)
+    1 -> Color(0xFF2B6CB0).copy(alpha = 0.28f)
+    2 -> Color(0xFF1F7A8C).copy(alpha = 0.26f)
+    else -> Color(0xFF5B3FD9).copy(alpha = 0.28f)
 }
 
 @Composable
@@ -633,6 +691,14 @@ private fun localizedPersonalizeName(id: String): String = when (id) {
     "tutor" -> stringResource(R.string.chat_personalize_tutor)
     "coder" -> stringResource(R.string.chat_personalize_coder)
     else -> stringResource(R.string.chat_personalize_default)
+}
+
+@Composable
+private fun localizedPersonalizeDesc(id: String): String = when (id) {
+    "concise" -> stringResource(R.string.chat_personalize_concise_desc)
+    "tutor" -> stringResource(R.string.chat_personalize_tutor_desc)
+    "coder" -> stringResource(R.string.chat_personalize_coder_desc)
+    else -> stringResource(R.string.chat_personalize_default_desc)
 }
 
 @Composable

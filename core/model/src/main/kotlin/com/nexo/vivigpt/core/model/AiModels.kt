@@ -131,3 +131,19 @@ object DefaultModelCatalog {
 
     val defaultModel: ModelOption = geminiFreePrimary
 }
+
+@Serializable
+enum class SearchProviderKind(val id: String, val displayName: String) {
+    KEYLESS("keyless", "Keyless Multi-Engine"),
+    TAVILY("tavily", "Tavily"),
+    BRAVE("brave", "Brave Search"),
+    SERPER("serper", "Serper (Google)"),
+    EXA("exa", "Exa AI"),
+    ;
+
+    companion object {
+        fun fromId(id: String): SearchProviderKind =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: KEYLESS
+    }
+}
+

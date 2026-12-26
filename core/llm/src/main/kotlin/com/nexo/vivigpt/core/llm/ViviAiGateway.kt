@@ -21,6 +21,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -31,10 +32,13 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,11 +48,14 @@ import java.util.concurrent.TimeUnit
 
 sealed interface LlmStreamEvent {
     data class Delta(val textChunk: String) : LlmStreamEvent
+    data class ReasoningDelta(val textChunk: String) : LlmStreamEvent
     data class Completed(
         val fullText: String,
         val modelUsed: String,
         val inputTokens: Long = 0L,
         val outputTokens: Long = 0L,
+        val cachedTokens: Long = 0L,
+        val reasoningText: String = "",
     ) : LlmStreamEvent
 }
 
@@ -75,6 +82,12 @@ interface AiGateway {
     ): Flow<LlmStreamEvent>
 
     suspend fun verifyGeminiByokKey(apiKey: String): Result<Int>
+
+    suspend fun fetchEndpointModels(
+        baseUrl: String,
+        apiKey: String,
+        isAnthropic: Boolean,
+    ): Result<List<String>>
 }
 
 class ViviAiGateway(
@@ -87,6 +100,7 @@ class ViviAiGateway(
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val anthropicGateway by lazy { AnthropicCompatGateway(okHttp, json) }
 
     private fun createFirebaseModel(
         modelName: String,
@@ -149,47 +163,64 @@ class ViviAiGateway(
                     )
                 }
                 val modelId = settings.activeModelId.ifBlank { settings.geminiByokModelId }
-                val reply = callGeminiByok(key, modelId, history, userPrompt, systemInstruction)
-                emit(LlmStreamEvent.Delta(reply))
+                val result = callGeminiByok(key, modelId, history, userPrompt, systemInstruction)
+                emit(LlmStreamEvent.Delta(result.text))
                 emit(
                     LlmStreamEvent.Completed(
-                        fullText = reply,
+                        fullText = result.text,
                         modelUsed = modelId,
-                        inputTokens = estimateTokens(userPrompt),
-                        outputTokens = estimateTokens(reply),
+                        inputTokens = result.inputTokens,
+                        outputTokens = result.outputTokens,
+                        cachedTokens = result.cachedTokens,
                     ),
                 )
             }
 
             AiProviderKind.KILO_GATEWAY, AiProviderKind.OPENAI_COMPAT -> {
-                val custom = settings.customEndpoints.firstOrNull { it.modelId == settings.activeModelId }
-                val url = custom?.baseUrl?.trimEnd('/')?.plus("/chat/completions")
-                    ?: "https://api.kilo.ai/api/gateway/chat/completions"
+                val custom = settings.customEndpoints.firstOrNull {
+                    !it.isAnthropic && it.modelId == settings.activeModelId
+                }
+                val url = custom?.baseUrl?.trimEnd('/')?.let {
+                    if (it.endsWith("/chat/completions")) it else "$it/chat/completions"
+                } ?: "https://api.kilo.ai/api/gateway/chat/completions"
                 val modelId = custom?.modelId ?: settings.activeModelId.ifBlank { "kilo-auto/free" }
                 val apiKey = custom?.apiKey?.takeIf { it.isNotBlank() }
-                val reply = callOpenAiCompatible(url, apiKey, modelId, history, userPrompt, systemInstruction)
-                emit(LlmStreamEvent.Delta(reply))
-                emit(
-                    LlmStreamEvent.Completed(
-                        fullText = reply,
-                        modelUsed = modelId,
-                        inputTokens = estimateTokens(userPrompt),
-                        outputTokens = estimateTokens(reply),
-                    ),
+                streamOpenAiCompatible(
+                    url = url,
+                    apiKey = apiKey,
+                    modelId = modelId,
+                    history = history,
+                    userPrompt = userPrompt,
+                    systemInstruction = systemInstruction,
+                    freeGateway = settings.activeProvider == AiProviderKind.KILO_GATEWAY,
+                    emitEvent = { emit(it) },
                 )
             }
 
             AiProviderKind.ANTHROPIC_COMPAT -> {
-                throw AiGatewayException(
-                    AiGatewayException.ErrorCode.NETWORK_OR_API,
-                    "Anthropic-compatible custom endpoint will connect in the next milestone.",
+                val custom = settings.customEndpoints.firstOrNull {
+                    it.isAnthropic && it.modelId == settings.activeModelId
+                } ?: settings.customEndpoints.firstOrNull { it.isAnthropic }
+                    ?: throw AiGatewayException(
+                        AiGatewayException.ErrorCode.MISSING_BYOK_KEY,
+                        "Add an Anthropic-compatible endpoint in Providers first.",
+                    )
+                anthropicGateway.streamMessages(
+                    baseUrl = custom.baseUrl,
+                    apiKey = custom.apiKey,
+                    modelId = custom.modelId,
+                    history = history,
+                    userPrompt = userPrompt,
+                    systemInstruction = systemInstruction,
+                    thinkingLevel = settings.thinkingLevel,
+                    emitEvent = { emit(it) },
                 )
             }
 
             AiProviderKind.LOCAL_GGUF -> {
                 throw AiGatewayException(
                     AiGatewayException.ErrorCode.OFFLINE_ENGINE_PENDING,
-                    "Local llama.cpp GGUF runtime activates in Phase 2.",
+                    "Local inference requests should route via LocalInferenceBridge.",
                 )
             }
         }
@@ -301,13 +332,51 @@ class ViviAiGateway(
         }
     }
 
+    private data class GeminiByokResult(
+        val text: String,
+        val inputTokens: Long,
+        val outputTokens: Long,
+        val cachedTokens: Long,
+    )
+
+    override suspend fun fetchEndpointModels(
+        baseUrl: String,
+        apiKey: String,
+        isAnthropic: Boolean,
+    ): Result<List<String>> {
+        if (isAnthropic) return anthropicGateway.fetchModels(baseUrl, apiKey)
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val cleanBase = baseUrl.trim().trimEnd('/')
+                val url = when {
+                    cleanBase.endsWith("/models") -> cleanBase
+                    cleanBase.endsWith("/chat/completions") -> cleanBase.removeSuffix("/chat/completions") + "/models"
+                    else -> "$cleanBase/models"
+                }
+                val builder = Request.Builder().url(url).get()
+                if (apiKey.isNotBlank()) {
+                    builder.header("Authorization", "Bearer ${apiKey.trim()}")
+                }
+                okHttp.newCall(builder.build()).execute().use { res ->
+                    val raw = res.body?.string().orEmpty()
+                    if (!res.isSuccessful) error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
+                    val obj = json.parseToJsonElement(raw).jsonObject
+                    val data = obj["data"]?.jsonArray ?: JsonArray(emptyList())
+                    data.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
+                        .distinct()
+                        .sorted()
+                }
+            }
+        }
+    }
+
     private suspend fun callGeminiByok(
         apiKey: String,
         modelId: String,
         history: List<ChatMessage>,
         userPrompt: String,
         systemInstruction: String,
-    ): String = withContext(Dispatchers.IO) {
+    ): GeminiByokResult {
         val contents = buildJsonArray {
             history.filter { !it.isError && it.text.isNotBlank() }.takeLast(16).forEach { msg ->
                 add(
@@ -342,33 +411,84 @@ class ViviAiGateway(
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
-        okHttp.newCall(req).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw AiGatewayException(
-                    AiGatewayException.ErrorCode.NETWORK_OR_API,
-                    "Gemini BYOK HTTP ${response.code}: ${extractErrorMessage(raw)}",
-                )
+        val maxAttempts = 1 + LlmRetryPolicy.MAX_STANDARD_RETRIES
+        var lastError: AiGatewayException? = null
+        for (attempt in 1..maxAttempts) {
+            currentCoroutineContext().ensureActive()
+            var retryDelayMs: Long? = null
+            try {
+                val reply = withContext(Dispatchers.IO) {
+                    okHttp.newCall(req).execute().use { response ->
+                        val raw = response.body?.string().orEmpty()
+                        if (!response.isSuccessful) {
+                            val msg = "Gemini BYOK HTTP ${response.code}: ${extractErrorMessage(raw)}"
+                            val retryAfter = response.header("Retry-After")?.toLongOrNull()
+                            if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(null, msg, response.code)) {
+                                retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retryAfter, freeGateway = false)
+                                return@use null
+                            }
+                            throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                        }
+                        val root = json.parseToJsonElement(raw).jsonObject
+                        val candidates = root["candidates"]?.jsonArray ?: JsonArray(emptyList())
+                        val parts = candidates.firstOrNull()?.jsonObject
+                            ?.get("content")?.jsonObject
+                            ?.get("parts")?.jsonArray
+                            ?: JsonArray(emptyList())
+                        val text = parts.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.content.orEmpty() }
+                            .ifBlank { error("Empty Gemini BYOK response") }
+                        val usage = root["usageMetadata"] as? JsonObject
+                        val inputTok = usage?.get("promptTokenCount")?.jsonPrimitive?.longOrNull
+                            ?: estimateTokens(userPrompt)
+                        val outputTok = usage?.get("candidatesTokenCount")?.jsonPrimitive?.longOrNull
+                            ?: estimateTokens(text)
+                        val cachedTok = usage?.get("cachedContentTokenCount")?.jsonPrimitive?.longOrNull ?: 0L
+                        GeminiByokResult(
+                            text = text,
+                            inputTokens = inputTok,
+                            outputTokens = outputTok,
+                            cachedTokens = cachedTok,
+                        )
+                    }
+                }
+                if (reply != null) return reply
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AiGatewayException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(e, e.message)) {
+                    retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, freeGateway = false)
+                    lastError = AiGatewayException(
+                        AiGatewayException.ErrorCode.NETWORK_OR_API,
+                        e.message ?: "Gemini BYOK request failed",
+                        e,
+                    )
+                } else {
+                    throw AiGatewayException(
+                        AiGatewayException.ErrorCode.NETWORK_OR_API,
+                        e.message ?: "Gemini BYOK request failed",
+                        e,
+                    )
+                }
             }
-            val root = json.parseToJsonElement(raw).jsonObject
-            val candidates = root["candidates"]?.jsonArray ?: JsonArray(emptyList())
-            val parts = candidates.firstOrNull()?.jsonObject
-                ?.get("content")?.jsonObject
-                ?.get("parts")?.jsonArray
-                ?: JsonArray(emptyList())
-            parts.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.content.orEmpty() }
-                .ifBlank { error("Empty Gemini BYOK response") }
+            val waitMs = retryDelayMs ?: break
+            Log.w(TAG, "Retrying Gemini BYOK attempt=$attempt after ${waitMs}ms")
+            delay(waitMs)
         }
+        throw lastError ?: AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Gemini BYOK failed")
     }
 
-    private suspend fun callOpenAiCompatible(
+    private suspend fun streamOpenAiCompatible(
         url: String,
         apiKey: String?,
         modelId: String,
         history: List<ChatMessage>,
         userPrompt: String,
         systemInstruction: String,
-    ): String = withContext(Dispatchers.IO) {
+        freeGateway: Boolean,
+        emitEvent: suspend (LlmStreamEvent) -> Unit,
+    ) {
         val messages = buildJsonArray {
             if (systemInstruction.isNotBlank()) {
                 add(
@@ -396,31 +516,171 @@ class ViviAiGateway(
         val payload = buildJsonObject {
             put("model", modelId)
             put("messages", messages)
-            put("stream", false)
+            put("stream", true)
+            putJsonObject("stream_options") { put("include_usage", true) }
         }
         val builder = Request.Builder()
             .url(url)
+            .header("Accept", "text/event-stream")
             .post(payload.toString().toRequestBody("application/json".toMediaType()))
         if (!apiKey.isNullOrBlank()) {
             builder.header("Authorization", "Bearer $apiKey")
         }
+        val request = builder.build()
 
-        okHttp.newCall(builder.build()).execute().use { response ->
-            val raw = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw AiGatewayException(
-                    AiGatewayException.ErrorCode.NETWORK_OR_API,
-                    "Gateway HTTP ${response.code}: ${extractErrorMessage(raw)}",
-                )
-            }
-            val root = json.parseToJsonElement(raw).jsonObject
-            val choices = root["choices"]?.jsonArray ?: JsonArray(emptyList())
-            choices.firstOrNull()?.jsonObject
-                ?.get("message")?.jsonObject
-                ?.get("content")?.jsonPrimitive?.content
-                .orEmpty()
-                .ifBlank { error("Empty gateway response") }
+        val maxAttempts = 1 + if (freeGateway) {
+            LlmRetryPolicy.MAX_FREE_GATEWAY_RETRIES
+        } else {
+            LlmRetryPolicy.MAX_STANDARD_RETRIES
         }
+        var lastError: AiGatewayException? = null
+
+        for (attempt in 1..maxAttempts) {
+            currentCoroutineContext().ensureActive()
+            var retryDelayMs: Long? = null
+            var emittedAny = false
+
+            try {
+                val response = withContext(Dispatchers.IO) { okHttp.newCall(request).execute() }
+                response.use { res ->
+                    if (!res.isSuccessful) {
+                        val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
+                        val msg = "Gateway HTTP ${res.code}: ${extractErrorMessage(raw)}"
+                        val retryAfter = res.header("Retry-After")?.toLongOrNull()
+                        if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(null, msg, res.code)) {
+                            retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retryAfter, freeGateway)
+                        } else {
+                            throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                        }
+                    } else {
+                        val contentType = res.header("Content-Type").orEmpty()
+                        if (!contentType.contains("event-stream", ignoreCase = true) &&
+                            contentType.contains("json", ignoreCase = true)
+                        ) {
+                            val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
+                            val root = json.parseToJsonElement(raw).jsonObject
+                            val choices = root["choices"]?.jsonArray ?: JsonArray(emptyList())
+                            val full = choices.firstOrNull()?.jsonObject
+                                ?.get("message")?.jsonObject
+                                ?.get("content")?.jsonPrimitive?.content
+                                .orEmpty()
+                                .ifBlank { error("Empty gateway response") }
+                            val usageObj = root["usage"] as? JsonObject
+                            val inTok = usageObj?.get("prompt_tokens")?.jsonPrimitive?.longOrNull
+                                ?: estimateTokens(userPrompt)
+                            val outTok = usageObj?.get("completion_tokens")?.jsonPrimitive?.longOrNull
+                                ?: estimateTokens(full)
+                            val cachedTok = (usageObj?.get("prompt_tokens_details") as? JsonObject)
+                                ?.get("cached_tokens")?.jsonPrimitive?.longOrNull ?: 0L
+                            emitEvent(LlmStreamEvent.Delta(full))
+                            emitEvent(
+                                LlmStreamEvent.Completed(
+                                    fullText = full,
+                                    modelUsed = modelId,
+                                    inputTokens = inTok,
+                                    outputTokens = outTok,
+                                    cachedTokens = cachedTok,
+                                ),
+                            )
+                            return
+                        }
+
+                        val bodyStream = res.body?.charStream()
+                            ?: throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Empty gateway stream")
+                        val buffer = StringBuilder()
+                        val reasoningBuffer = StringBuilder()
+                        var reportedInputTokens = 0L
+                        var reportedOutputTokens = 0L
+                        var reportedCachedTokens = 0L
+                        BufferedReader(bodyStream).use { reader ->
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
+                                val trimmed = line.trim()
+                                if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
+                                if (!trimmed.startsWith("data:")) continue
+                                val data = trimmed.removePrefix("data:").trim()
+                                if (data == "[DONE]") break
+                                val obj = runCatching { json.parseToJsonElement(data) }.getOrNull() as? JsonObject
+                                    ?: continue
+                                val usageObj = obj["usage"] as? JsonObject
+                                if (usageObj != null) {
+                                    usageObj["prompt_tokens"]?.jsonPrimitive?.longOrNull?.let { reportedInputTokens = it }
+                                    usageObj["completion_tokens"]?.jsonPrimitive?.longOrNull?.let { reportedOutputTokens = it }
+                                    (usageObj["prompt_tokens_details"] as? JsonObject)
+                                        ?.get("cached_tokens")?.jsonPrimitive?.longOrNull
+                                        ?.let { reportedCachedTokens = it }
+                                }
+                                val parsed = extractSseParts(obj)
+                                if (!parsed.reasoning.isNullOrEmpty()) {
+                                    reasoningBuffer.append(parsed.reasoning)
+                                    emittedAny = true
+                                    emitEvent(LlmStreamEvent.ReasoningDelta(parsed.reasoning))
+                                }
+                                if (!parsed.content.isNullOrEmpty()) {
+                                    buffer.append(parsed.content)
+                                    emittedAny = true
+                                    emitEvent(LlmStreamEvent.Delta(parsed.content))
+                                }
+                            }
+                        }
+                        val full = buffer.toString()
+                        if (full.isBlank()) {
+                            throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Empty gateway response")
+                        }
+                        emitEvent(
+                            LlmStreamEvent.Completed(
+                                fullText = full,
+                                modelUsed = modelId,
+                                inputTokens = reportedInputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
+                                outputTokens = reportedOutputTokens.takeIf { it > 0L } ?: estimateTokens(full),
+                                cachedTokens = reportedCachedTokens,
+                                reasoningText = reasoningBuffer.toString(),
+                            ),
+                        )
+                        return
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AiGatewayException) {
+                if (emittedAny || attempt >= maxAttempts || !LlmRetryPolicy.isRetryableFailure(e, e.message)) {
+                    throw e
+                }
+                retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, freeGateway = freeGateway)
+                lastError = e
+            } catch (e: Exception) {
+                val wrapped = AiGatewayException(
+                    AiGatewayException.ErrorCode.NETWORK_OR_API,
+                    e.message ?: "Gateway request failed",
+                    e,
+                )
+                if (emittedAny || attempt >= maxAttempts || !LlmRetryPolicy.isRetryableFailure(e, e.message)) {
+                    throw wrapped
+                }
+                retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, freeGateway = freeGateway)
+                lastError = wrapped
+            }
+
+            val waitMs = retryDelayMs ?: break
+            Log.w(TAG, "Retrying OpenAI/Kilo gateway attempt=$attempt after ${waitMs}ms")
+            delay(waitMs)
+        }
+        throw lastError ?: AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Gateway request failed")
+    }
+
+    private data class OpenAiSseParts(val content: String?, val reasoning: String?)
+
+    private fun extractSseParts(obj: JsonObject): OpenAiSseParts {
+        val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject
+            ?: return OpenAiSseParts(null, null)
+        val delta = choice["delta"] as? JsonObject
+        val msg = choice["message"] as? JsonObject
+        val content = delta?.get("content")?.jsonPrimitive?.contentOrNull
+            ?: msg?.get("content")?.jsonPrimitive?.contentOrNull
+        val reasoning = delta?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
+            ?: delta?.get("reasoning")?.jsonPrimitive?.contentOrNull
+        return OpenAiSseParts(content = content, reasoning = reasoning)
     }
 
     private fun extractErrorMessage(raw: String): String = runCatching {

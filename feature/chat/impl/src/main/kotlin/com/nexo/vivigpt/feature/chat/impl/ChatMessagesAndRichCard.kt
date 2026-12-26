@@ -2,8 +2,10 @@ package com.nexo.vivigpt.feature.chat.impl
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Check
@@ -35,22 +39,27 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,6 +89,8 @@ import com.nexo.vivigpt.core.designsystem.components.ViviDotLoading
 import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
+import com.nexo.vivigpt.core.common.RichSegment
+import com.nexo.vivigpt.core.common.parseRichMessage
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.WebCitation
 import java.util.Locale
@@ -155,10 +166,12 @@ internal fun FindInChatBar(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun UserMessageRow(
     message: ChatMessage,
     highlighted: Boolean,
+    onLongPress: () -> Unit = {},
 ) {
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
@@ -170,7 +183,13 @@ internal fun UserMessageRow(
         verticalAlignment = Alignment.Top,
     ) {
         Surface(
-            modifier = Modifier.widthIn(max = 320.dp),
+            modifier = Modifier
+                .widthIn(max = 320.dp)
+                .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp))
+                .combinedClickable(
+                    onClick = {},
+                    onLongClick = onLongPress,
+                ),
             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
             color = glass.userBubbleContainer,
             border = if (highlighted) BorderStroke(2.dp, scheme.primary) else null,
@@ -184,13 +203,11 @@ internal fun UserMessageRow(
                         modifier = Modifier.padding(bottom = 4.dp),
                     )
                 }
-                SelectionContainer {
-                    Text(
-                        text = message.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = glass.userBubbleContent,
-                    )
-                }
+                Text(
+                    text = message.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = glass.userBubbleContent,
+                )
             }
         }
         Spacer(Modifier.width(8.dp))
@@ -217,6 +234,7 @@ internal fun UserMessageRow(
 internal fun AssistantMessageRow(
     message: ChatMessage,
     highlighted: Boolean,
+    isLatestAssistant: Boolean = false,
     isSpeaking: Boolean,
     isGenerating: Boolean,
     onCopy: (String) -> Unit,
@@ -224,13 +242,26 @@ internal fun AssistantMessageRow(
     onToggleSave: (ChatMessage) -> Unit,
     onRegenerate: (String) -> Unit,
     onSwitchVersion: (String, Int) -> Unit,
+    onDigDeeper: (String) -> Unit = {},
+    onQuote: (String) -> Unit = {},
+    onSendFollowUp: (String) -> Unit = {},
 ) {
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
     val uriHandler = LocalUriHandler.current
     val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
     var reasoningExpanded by remember { mutableStateOf(false) }
     var versionMenuOpen by remember { mutableStateOf(false) }
+    val displayText = rememberPacedResponseText(target = message.text, live = message.isStreaming)
+    val parsed = remember(displayText, message.isStreaming) {
+        parseRichMessage(displayText, live = message.isStreaming)
+    }
+    val headingTitles = remember(parsed.segments) {
+        parsed.segments.filterIsInstance<RichSegment.Markdown>()
+            .flatMap { parseMarkdownBlocks(it.text).filterIsInstance<MdBlock.Heading>() }
+            .map { it.text }
+    }
 
     Row(
         modifier = Modifier
@@ -316,18 +347,26 @@ internal fun AssistantMessageRow(
                 }
 
                 AnimatedVisibility(visible = reasoningExpanded) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.glassSurface,
-                        border = BorderStroke(1.dp, glass.glassBorder),
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .padding(start = 10.dp, top = 2.dp, bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.dp)
+                                .fillMaxHeight()
+                                .background(scheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(50)),
+                        )
                         Text(
                             text = message.reasoningText.ifBlank {
                                 "${message.modelDisplayName.ifBlank { "ViviGpt" }} • $durationSec"
                             },
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                             color = scheme.onSurfaceVariant,
-                            modifier = Modifier.padding(12.dp),
+                            modifier = Modifier.padding(vertical = 4.dp),
                         )
                     }
                 }
@@ -346,26 +385,62 @@ internal fun AssistantMessageRow(
                 ),
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier
+                        .padding(16.dp)
+                        .keepLiveAnswerHeight(live = message.isStreaming, textLength = displayText.length),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (message.text.isBlank() && message.isStreaming) {
+                    if (displayText.isBlank() && message.isStreaming) {
                         ViviDotLoading(color = ViviViolet)
                     } else {
-                        SelectionContainer {
-                            MarkdownResponseBody(
-                                markdown = message.text,
-                                textColor = inkColor,
-                                headerTint = glass.tableHeaderContainer,
-                                onCopyCode = { code ->
-                                    clipboard.setText(AnnotatedString(code))
-                                    onCopy(code)
-                                },
+                        AnswerOutlineDropdown(headings = headingTitles, inkColor = inkColor)
+                        parsed.segments.forEach { segment ->
+                            when (segment) {
+                                is RichSegment.Markdown -> {
+                                    SelectionContainer {
+                                        MarkdownResponseBody(
+                                            markdown = segment.text,
+                                            textColor = inkColor,
+                                            headerTint = glass.tableHeaderContainer,
+                                            onCopyCode = { code ->
+                                                clipboard.setText(AnnotatedString(code))
+                                                onCopy(code)
+                                            },
+                                        )
+                                    }
+                                }
+                                is RichSegment.UiBlock -> {
+                                    RichNodeBlock(
+                                        nodes = segment.nodes,
+                                        inkColor = inkColor,
+                                        headerTint = glass.tableHeaderContainer,
+                                        onSelectPrompt = onSendFollowUp,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (message.isError && !message.isStreaming) {
+                        FilledTonalButton(
+                            onClick = { onRegenerate(message.id) },
+                            enabled = !isGenerating,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("retry_error_button"),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
                             )
+                            Spacer(Modifier.width(8.dp))
+                            Text(text = stringResource(R.string.chat_retry_reply))
                         }
                     }
 
                     if (message.citations.isNotEmpty()) {
+                        val citationsScroll = rememberScrollState()
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -384,18 +459,53 @@ internal fun AssistantMessageRow(
                                     color = inkColor,
                                 )
                             }
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                message.citations.forEach { citation ->
-                                    CitationChip(
-                                        citation = citation,
-                                        inkColor = inkColor,
-                                        onClick = {
-                                            runCatching { uriHandler.openUri(citation.url) }
-                                        },
-                                    )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(citationsScroll),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    message.citations.forEachIndexed { idx, citation ->
+                                        CitationChip(
+                                            citation = citation,
+                                            index = idx,
+                                            inkColor = inkColor,
+                                            onClick = {
+                                                runCatching { uriHandler.openUri(citation.url) }
+                                            },
+                                        )
+                                    }
+                                }
+                                if (citationsScroll.maxValue > 0) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = inkColor.copy(alpha = 0.08f),
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                scope.launch {
+                                                    citationsScroll.animateScrollTo(
+                                                        (citationsScroll.value + 220).coerceAtMost(citationsScroll.maxValue),
+                                                    )
+                                                }
+                                            },
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ChevronRight,
+                                                contentDescription = null,
+                                                tint = inkColor,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -406,91 +516,86 @@ internal fun AssistantMessageRow(
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            ActionChipIconButton(
+                            ActionPillButton(
                                 icon = Icons.Outlined.ContentCopy,
                                 contentDescription = stringResource(R.string.msg_copy),
-                                tint = inkColor.copy(alpha = 0.78f),
+                                inkColor = inkColor,
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(message.text))
-                                    onCopy(message.text)
+                                    clipboard.setText(AnnotatedString(parsed.cleanMarkdown))
+                                    onCopy(parsed.cleanMarkdown)
                                 },
                             )
-                            ActionChipIconButton(
-                                icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.Outlined.VolumeUp,
+                            ActionPillButton(
+                                icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
                                 contentDescription = stringResource(
                                     if (isSpeaking) R.string.msg_stop_reading else R.string.msg_read_aloud,
                                 ),
-                                tint = if (isSpeaking) ViviViolet else inkColor.copy(alpha = 0.78f),
+                                inkColor = inkColor,
+                                active = isSpeaking,
                                 onClick = { onToggleSpeak(message) },
                             )
-                            ActionChipIconButton(
+                            ActionPillButton(
                                 icon = if (message.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
                                 contentDescription = stringResource(R.string.msg_save_answer),
-                                tint = if (message.isSaved) ViviViolet else inkColor.copy(alpha = 0.78f),
+                                inkColor = inkColor,
+                                active = message.isSaved,
                                 onClick = { onToggleSave(message) },
                             )
 
                             Spacer(Modifier.weight(1f))
 
                             if (message.versions.size > 1) {
-                                Box {
-                                    Surface(
-                                        shape = RoundedCornerShape(50),
-                                        color = inkColor.copy(alpha = 0.07f),
-                                        modifier = Modifier
-                                            .minimumInteractiveComponentSize()
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable { versionMenuOpen = true },
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Text(
-                                                text = stringResource(
-                                                    R.string.msg_version_counter,
-                                                    message.activeVersionIndex + 1,
-                                                    message.versions.size,
-                                                ),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = inkColor,
-                                            )
-                                            Icon(
-                                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                                contentDescription = null,
-                                                tint = inkColor,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                    DropdownMenu(
-                                        expanded = versionMenuOpen,
-                                        onDismissRequest = { versionMenuOpen = false },
-                                    ) {
-                                        message.versions.forEachIndexed { idx, version ->
-                                            DropdownMenuItem(
-                                                text = {
-                                                    Text(
-                                                        "${idx + 1}/${message.versions.size} • ${version.modelDisplayName.ifBlank { "ViviGpt" }}",
-                                                    )
-                                                },
-                                                onClick = {
-                                                    versionMenuOpen = false
-                                                    onSwitchVersion(message.id, idx)
-                                                },
-                                            )
-                                        }
-                                    }
+                                VerticalDivider(
+                                    modifier = Modifier.height(22.dp),
+                                    color = inkColor.copy(alpha = 0.14f),
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    ActionPillButton(
+                                        icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                        contentDescription = stringResource(R.string.msg_prev_version),
+                                        inkColor = inkColor,
+                                        enabled = !isGenerating && message.activeVersionIndex > 0,
+                                        onClick = {
+                                            onSwitchVersion(message.id, message.activeVersionIndex - 1)
+                                        },
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            R.string.msg_version_counter,
+                                            message.activeVersionIndex + 1,
+                                            message.versions.size,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = inkColor,
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    )
+                                    ActionPillButton(
+                                        icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                        contentDescription = stringResource(R.string.msg_next_version),
+                                        inkColor = inkColor,
+                                        enabled = !isGenerating && message.activeVersionIndex < message.versions.lastIndex,
+                                        onClick = {
+                                            onSwitchVersion(message.id, message.activeVersionIndex + 1)
+                                        },
+                                    )
                                 }
                             }
 
-                            ActionChipIconButton(
+                            VerticalDivider(
+                                modifier = Modifier.height(22.dp),
+                                color = inkColor.copy(alpha = 0.14f),
+                            )
+
+                            ActionPillButton(
                                 icon = Icons.Outlined.Refresh,
                                 contentDescription = stringResource(R.string.msg_regenerate),
-                                tint = inkColor.copy(alpha = 0.78f),
+                                inkColor = inkColor,
                                 enabled = !isGenerating,
                                 onClick = { onRegenerate(message.id) },
                             )
@@ -498,37 +603,67 @@ internal fun AssistantMessageRow(
                     }
                 }
             }
+
+            if (isLatestAssistant && !message.isStreaming && !isGenerating && message.text.isNotBlank()) {
+                FollowUpActionStrip(
+                    messageKey = message.id,
+                    followUps = parsed.followUps,
+                    onSendFollowUp = onSendFollowUp,
+                    onDigDeeper = { onDigDeeper(message.id) },
+                    onQuickQuote = { onQuote(parsed.cleanMarkdown.take(140)) },
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ActionChipIconButton(
+private fun ActionPillButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
-    tint: Color,
+    inkColor: Color,
+    active: Boolean = false,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    IconButton(
-        onClick = onClick,
-        enabled = enabled,
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (active) ViviViolet.copy(alpha = 0.16f) else inkColor.copy(alpha = 0.06f),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .size(width = 40.dp, height = 38.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick),
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = if (enabled) tint else tint.copy(alpha = 0.35f),
-            modifier = Modifier.size(18.dp),
-        )
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = when {
+                    !enabled -> inkColor.copy(alpha = 0.3f)
+                    active -> ViviViolet
+                    else -> inkColor.copy(alpha = 0.78f)
+                },
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 
 @Composable
 private fun CitationChip(
     citation: WebCitation,
+    index: Int,
     inkColor: Color,
     onClick: () -> Unit,
 ) {
+    val badgeColor = when (index % 4) {
+        0 -> Color(0xFF4285F4)
+        1 -> Color(0xFFFFB020)
+        2 -> Color(0xFF6B7280)
+        else -> ViviViolet
+    }
+    val initial = citation.domain.ifBlank { citation.title }.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
     Surface(
         shape = RoundedCornerShape(50),
         color = inkColor.copy(alpha = 0.06f),
@@ -539,10 +674,23 @@ private fun CitationChip(
             .clickable(onClick = onClick),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(start = 6.dp, end = 10.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .background(badgeColor.copy(alpha = 0.2f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = initial,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = badgeColor,
+                )
+            }
             Text(
                 text = citation.domain.ifBlank { citation.title },
                 style = MaterialTheme.typography.labelMedium,
@@ -554,7 +702,7 @@ private fun CitationChip(
                 imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                 contentDescription = stringResource(R.string.msg_open_source),
                 tint = ViviViolet,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(12.dp),
             )
         }
     }
@@ -649,21 +797,25 @@ private fun MarkdownResponseBody(
 }
 
 @Composable
-private fun ComparisonTableCard(
+internal fun ComparisonTableCard(
     headers: List<String>,
     rows: List<List<String>>,
     textColor: Color,
     headerTint: Color,
+    titleOverride: String? = null,
 ) {
+    val hScroll = rememberScrollState()
+    val borderTint = textColor.copy(alpha = 0.12f)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         color = Color.Transparent,
-        border = BorderStroke(1.dp, textColor.copy(alpha = 0.14f)),
+        border = BorderStroke(1.dp, borderTint),
     ) {
-        Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+        Column {
             Row(
                 modifier = Modifier
+                    .fillMaxWidth()
                     .background(headerTint)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -673,40 +825,27 @@ private fun ComparisonTableCard(
                     imageVector = Icons.Outlined.BarChart,
                     contentDescription = null,
                     tint = ViviViolet,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = headers.firstOrNull().orEmpty(),
+                    text = titleOverride ?: stringResource(R.string.msg_table_header_default),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = textColor,
                 )
             }
-            Row(
-                modifier = Modifier
-                    .background(textColor.copy(alpha = 0.04f))
-                    .height(IntrinsicSize.Min),
-            ) {
-                headers.forEach { header ->
-                    Text(
-                        text = header,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = textColor,
-                        modifier = Modifier
-                            .width(136.dp)
-                            .fillMaxHeight()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                    )
-                }
-            }
-            rows.forEach { row ->
-                HorizontalDivider(color = textColor.copy(alpha = 0.08f))
-                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
-                    headers.indices.forEach { colIdx ->
+            Column(modifier = Modifier.horizontalScroll(hScroll)) {
+                Row(
+                    modifier = Modifier
+                        .background(textColor.copy(alpha = 0.04f))
+                        .height(IntrinsicSize.Min),
+                ) {
+                    headers.forEachIndexed { colIdx, header ->
+                        if (colIdx > 0) VerticalDivider(color = borderTint)
                         Text(
-                            text = parseInlineMarkdown(row.getOrElse(colIdx) { "" }, textColor),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = header,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
                             color = textColor,
                             modifier = Modifier
                                 .width(136.dp)
@@ -715,7 +854,25 @@ private fun ComparisonTableCard(
                         )
                     }
                 }
+                rows.forEach { row ->
+                    HorizontalDivider(color = borderTint)
+                    Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                        headers.indices.forEach { colIdx ->
+                            if (colIdx > 0) VerticalDivider(color = borderTint)
+                            Text(
+                                text = parseInlineMarkdown(row.getOrElse(colIdx) { "" }, textColor),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = textColor,
+                                modifier = Modifier
+                                    .width(136.dp)
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
             }
+            TableScrollIndicator(scroll = hScroll, inkColor = textColor)
         }
     }
 }

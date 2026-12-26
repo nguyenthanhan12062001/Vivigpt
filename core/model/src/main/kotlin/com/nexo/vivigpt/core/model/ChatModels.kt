@@ -36,6 +36,31 @@ data class AnswerVersion(
 )
 
 @Serializable
+data class ChatTurnMetrics(
+    val inputTokens: Long = 0L,
+    val outputTokens: Long = 0L,
+    val cachedTokens: Long = 0L,
+    val elapsedMs: Long = 0L,
+    val modelUsed: String = "",
+    val provider: AiProviderKind = AiProviderKind.GEMINI_FREE_FIREBASE,
+    val estimatedCostUsd: Double? = null,
+)
+
+@Serializable
+enum class TodoStatus {
+    PENDING,
+    IN_PROGRESS,
+    COMPLETED,
+}
+
+@Serializable
+data class TodoItem(
+    val id: String,
+    val content: String,
+    val status: TodoStatus = TodoStatus.PENDING,
+)
+
+@Serializable
 data class ChatMessage(
     val id: String,
     val role: MessageRole,
@@ -53,6 +78,7 @@ data class ChatMessage(
     val quotedText: String? = null,
     val attachments: List<String> = emptyList(),
     val createdAtMs: Long = 0L,
+    val turnMetrics: ChatTurnMetrics? = null,
 )
 
 @Serializable
@@ -65,6 +91,10 @@ data class ChatSessionSummary(
     val isArchived: Boolean = false,
     val isGenerating: Boolean = false,
     val provider: AiProviderKind = AiProviderKind.GEMINI_FREE_FIREBASE,
+    val compactionSummary: String = "",
+    val totalInputTokens: Long = 0L,
+    val totalOutputTokens: Long = 0L,
+    val totalCachedTokens: Long = 0L,
 )
 
 @Serializable

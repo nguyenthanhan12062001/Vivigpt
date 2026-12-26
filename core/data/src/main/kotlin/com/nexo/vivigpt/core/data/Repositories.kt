@@ -6,15 +6,20 @@ import com.nexo.vivigpt.core.model.AppSettingsState
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.ChatSessionSummary
 import com.nexo.vivigpt.core.model.CustomOpenAiEndpoint
+import com.nexo.vivigpt.core.model.GgufInspection
+import com.nexo.vivigpt.core.model.HuggingFaceModelCandidate
 import com.nexo.vivigpt.core.model.LocalEngineSettings
+import com.nexo.vivigpt.core.model.LocalModelDownloadState
 import com.nexo.vivigpt.core.model.LocalModelSpec
 import com.nexo.vivigpt.core.model.MemoryCategory
 import com.nexo.vivigpt.core.model.MemoryEntry
 import com.nexo.vivigpt.core.model.ProviderUsageMetric
 import com.nexo.vivigpt.core.model.SavedAnswer
 import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.StatsPeriod
 import com.nexo.vivigpt.core.model.ThemeMode
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
+import com.nexo.vivigpt.core.model.TodoItem
 import com.nexo.vivigpt.core.model.VoiceEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,6 +44,8 @@ interface SettingsRepository {
     suspend fun setKeylessMultiEngineSearch(enabled: Boolean)
     suspend fun setAllowWebSearchOnOfflineModels(enabled: Boolean)
     suspend fun setOfflineWebSearchToggleInChat(enabled: Boolean)
+    suspend fun setSearchProvider(providerId: String)
+    suspend fun setSearchApiKey(key: String)
     suspend fun setVoiceEngine(engine: VoiceEngine)
     suspend fun setGroqApiKey(key: String)
     suspend fun setTtsRate(rate: Float)
@@ -52,10 +59,14 @@ interface ChatRepository {
     val savedAnswers: StateFlow<List<SavedAnswer>>
 
     fun observeMessages(sessionId: String): Flow<List<ChatMessage>>
+    fun observeTodos(sessionId: String): Flow<List<TodoItem>>
     suspend fun createSession(title: String, provider: AiProviderKind): String
     suspend fun saveMessage(sessionId: String, message: ChatMessage)
     suspend fun updateMessage(sessionId: String, message: ChatMessage)
     suspend fun setSessionGenerating(sessionId: String, generating: Boolean)
+    suspend fun setCompactionSummary(sessionId: String, summary: String)
+    suspend fun addSessionTokens(sessionId: String, inputTokens: Long, outputTokens: Long, cachedTokens: Long)
+    suspend fun saveTodos(sessionId: String, todos: List<TodoItem>)
     suspend fun togglePinSession(sessionId: String)
     suspend fun archiveSession(sessionId: String)
     suspend fun deleteSession(sessionId: String)
@@ -72,12 +83,14 @@ interface MemoryRepository {
 
 interface UsageRepository {
     val metrics: StateFlow<List<ProviderUsageMetric>>
+    fun observeMetricsForPeriod(period: StatsPeriod): Flow<List<ProviderUsageMetric>>
     suspend fun recordUsage(
         provider: AiProviderKind,
         modelId: String,
         inputTokens: Long,
         outputTokens: Long,
         cachedTokens: Long = 0L,
+        sessionId: String? = null,
     )
 }
 
@@ -85,8 +98,22 @@ interface LocalModelRepository {
     val models: StateFlow<List<LocalModelSpec>>
     val engineSettings: StateFlow<LocalEngineSettings>
 
-    suspend fun importGgufModel(name: String, filePath: String, sizeBytes: Long)
+    suspend fun importGgufModel(
+        name: String,
+        filePath: String,
+        sizeBytes: Long,
+        inspection: GgufInspection? = null,
+    )
+    suspend fun addRemoteCandidate(candidate: HuggingFaceModelCandidate): String
     suspend fun requestDownloadToggle(modelId: String)
+    suspend fun updateModelTransfer(
+        modelId: String,
+        state: LocalModelDownloadState,
+        progress: Float,
+        speedMbPerSec: Float,
+        localFilePath: String? = null,
+        inspection: GgufInspection? = null,
+    )
     suspend fun removeModel(modelId: String)
     suspend fun updateEngineSettings(settings: LocalEngineSettings)
 }

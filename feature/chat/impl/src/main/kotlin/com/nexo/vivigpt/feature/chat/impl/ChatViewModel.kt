@@ -493,6 +493,14 @@ class ChatViewModel(
         val state = _uiState.value
         val preset = PersonalizationPresets.all.firstOrNull { it.id == state.settings.personalizationId }
             ?: PersonalizationPresets.all.first()
+        val depthRule = when (state.settings.searchDepth) {
+            SearchDepth.OFF -> "Search is off; rely on your knowledge and clearly note when facts may be outdated."
+            SearchDepth.INSTANT -> "Give a crisp, fast answer highlighting the key facts."
+            SearchDepth.AUTO -> "Match answer depth to the question: brief for quick asks, structured for complex topics."
+            SearchDepth.DEEP -> "Provide a thorough, multi-angle analysis with trade-offs and comparison tables when useful."
+            SearchDepth.DEEP_RESEARCH -> "Deliver a comprehensive research breakdown with sections, key figures, and clear conclusions."
+            SearchDepth.MAX_RESEARCH -> "Provide maximum depth with structured headings, pros/cons, risks, and actionable recommendations."
+        }
         val memories = if (state.settings.memoryEnabled) {
             memoryRepository.memories.value.take(8).map { "- ${it.content}" }
         } else {
@@ -500,6 +508,12 @@ class ChatViewModel(
         }
         return buildString {
             append(preset.systemInstruction)
+            append("\n\nFormatting for mobile readability:\n")
+            append("- Write clearly in short paragraphs, scannable bullet lists, and clean Markdown tables when comparing options.\n")
+            append("- Lead with the direct answer before background detail.\n")
+            append("- Depth mode: ").append(depthRule).append('\n')
+            append("- When structured visuals genuinely clarify the answer (key metrics, step checklists, callout tips, or numeric bar/line charts), you may include a fenced ```vivigpt-ui JSON block using types: callout {title,body,tone}, metrics {title,items:[{label,value,delta}]}, chart {title,kind:\"bar\"|\"line\",unit,caption,points:[{label,value}]}, steps {title,items:[{title,detail}]}, details {title,body}, choices {title,options:[{label,prompt}]}. Use plain Markdown when simpler.\n")
+            append("- After substantive answers, end with a `::followups` line followed by 2–3 short natural next-question bullets (`- ...`) in the user's language.")
             if (memories.isNotEmpty()) {
                 append("\n\nUser memories:\n")
                 append(memories.joinToString("\n"))

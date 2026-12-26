@@ -2,26 +2,25 @@
 
 > **Quy tắc làm việc (Bắt buộc):** Ưu tiên đọc `docs/CODEBASE_MAP.md` trước khi bắt đầu mọi tác vụ. Hạn chế quét toàn cục codebase — chỉ tìm kiếm/quét mở rộng khi thông tin trong codebase map bị thiếu hoặc sai lệch so với thực tế.
 
-> **Trạng thái hiện tại (Phase 1 — UI & Firebase AI Logic):** Đã hoàn thành hạ tầng 13 module, Firebase AI Logic, app icon, font, `:core:*`, toàn bộ `:feature:*:api` và phần lớn `:feature:chat:impl` (`compile_applet` build pass). Đang tạm dừng trước khi viết các màn hình UI còn lại, `:app` shell và tài liệu `docs/CODEBASE_MAP.md` / `ghichuphathanh.md`.
+> **Trạng thái hiện tại (Phase 1 — Đã hoàn thành & build pass):** Đã hoàn thành toàn bộ 13 module Phase 1 (Firebase AI Logic + App Check, Neo-Glass UI theo mockup, `:feature:chat:impl`, `:feature:localmodel:impl`, `:feature:web:impl`, `:feature:settings:impl`, `:app` shell/drawer/nav), `docs/CODEBASE_MAP.md`, và `ghichuphathanh.md`. `compile_applet` build thành công.
 
 ### Tiến Độ Thực Tế (Đối Chiếu Trên Ổ Đĩa)
 - [x] **Firebase AI Logic & App Check:** Đã provision (`google-services.json`, `firebase_applet_config.xml`), hoàn thiện `AppCheckInitializer.kt` (`configureAppCheck`).
 - [x] **Nhận diện & Typography:** Custom adaptive launcher icon (đã xóa `.webp` mặc định), font local `Plus Jakarta Sans`, `Space Grotesk`, `JetBrains Mono`.
 - [x] **Cấu hình Gradle & Đa ngôn ngữ:** 13 module API/Impl, `libs.versions.toml`, `ENABLE_FIREBASE_AI_LOGIC`, `AndroidManifest.xml`, `locales_config.xml` (`en`, `vi`), `Theme.AppCompat.DayNight.NoActionBar`.
-- [x] **`:core:common`:** `CommonUtils.kt`, `PublicHttpAddresses.kt`, `SearchPassages.kt`.
+- [x] **`:core:common`:** `CommonUtils.kt`, `PublicHttpAddresses.kt`, `SearchPassages.kt`, `RichContentParser.kt`.
 - [x] **`:core:model`:** `AiModels.kt`, `ChatModels.kt`, `SettingsModels.kt`.
 - [x] **`:core:designsystem`:** `strings.xml` + `values-vi/strings.xml`, `ViviColors.kt` (Light Pearl / Dark Obsidian / AMOLED), `ViviType.kt`, `ViviTheme.kt`, `ViviBrandLogo.kt`, `ViviComponents.kt` (`ViviScallopShape`).
 - [x] **`:core:data` (Phase 1):** `Repositories.kt`, `DataStoreSettingsRepository.kt`, `LocalRepositories.kt` *(lưu JSON cục bộ; Room DB + FTS4 để Phase 2)*.
-- [x] **`:core:llm`:** `AppCheckInitializer.kt`, `ViviAiGateway.kt` *(Firebase AI Logic primary/fallback + Gemini BYOK + Kilo AI Gateway)*.
+- [x] **`:core:llm`:** `AppCheckInitializer.kt`, `RetryPolicy.kt`, `ViviAiGateway.kt` *(Firebase AI Logic primary/fallback + Gemini BYOK + Kilo AI Gateway SSE streaming & retry)*.
 - [x] **4 module `:feature:*:api`:** `ChatRoutes.kt`, `LocalModelContract.kt`, `WebContract.kt`, `SettingsRoutes.kt`.
-- [x] **`:feature:chat:impl` (một phần):** `ChatContract.kt`, `ChatViewModel.kt`, `ChatHeaderAndEmptyState.kt`, `ChatMessagesAndRichCard.kt`, `ChatComposerAndSheets.kt`.
-- [ ] **`:feature:chat:impl` (còn lại):** `ChatScreen.kt`, `SavedAnswersScreen.kt`.
-- [ ] **`:feature:localmodel:impl`:** `LocalModelsViewModel.kt`, `LocalModelsScreen.kt`, `LocalInferenceBridgeImpl.kt` *(Phase 2: C++/JNI `llama.cpp` + WorkManager HF download)*.
-- [ ] **`:feature:web:impl`:** `WebAndVoiceViewModel.kt`, `WebAndVoiceSettingsScreen.kt`, `WebGroundingBridgeImpl.kt` *(Phase 2: full `WebFetchTool`/`BrowserReadTool`/WebView)*.
-- [ ] **`:feature:settings:impl`:** `SettingsViewModel.kt`, `SettingsScreen.kt`, `ProvidersScreen.kt`, `AppearanceAndLanguageScreen.kt`, `MemoryScreen.kt`, `StatsScreen.kt`.
-- [ ] **`:app` shell:** `ViviApplication.kt`, `AppContainer.kt`, `AppDrawer.kt`, `AppNavHost.kt`, cập nhật `MainActivity.kt` (`AppCompatActivity` + `configureAppCheck` + `enableEdgeToEdge`).
-- [x] **Tài liệu kỹ thuật:** Đã tạo `docs/CODEBASE_MAP.md`.
-- [ ] **Ghi chú phát hành:** Tạo `ghichuphathanh.md`.
+- [x] **`:feature:chat:impl`:** `ChatContract.kt`, `ChatViewModel.kt`, `ChatHeaderAndEmptyState.kt`, `ChatMessagesAndRichCard.kt`, `ChatComposerAndSheets.kt`, `ChatOverlaySheets.kt`, `ChatRunTipBanner.kt`, `ChatEnhancements.kt`, `ChatStreamPacer.kt`, `ChatRichBlocks.kt`, `ChatAudioHelpers.kt`, `ChatScreen.kt`, `SavedAnswersScreen.kt`.
+- [x] **`:feature:localmodel:impl`:** `LocalModelsViewModel.kt`, `LocalModelsScreen.kt`, `LocalInferenceBridgeImpl.kt` *(Phase 2: C++/JNI `llama.cpp` + WorkManager HF download)*.
+- [x] **`:feature:web:impl`:** `WebAndVoiceViewModel.kt`, `WebAndVoiceSettingsScreen.kt`, `WebGroundingBridgeImpl.kt` *(Phase 2: full `WebFetchTool`/`BrowserReadTool`/WebView)*.
+- [x] **`:feature:settings:impl`:** `SettingsViewModel.kt`, `SettingsScreen.kt`, `ProvidersScreen.kt`, `AppearanceAndLanguageScreen.kt`, `MemoryScreen.kt`, `MemoryMapDialog.kt`, `StatsScreen.kt`.
+- [x] **`:app` shell:** `ViviApplication.kt`, `AppContainer.kt`, `AppDrawer.kt`, `AppNavHost.kt`, cập nhật `MainActivity.kt` (`AppCompatActivity` + `configureAppCheck` + `enableEdgeToEdge`).
+- [x] **Tài liệu kỹ thuật:** Đã tạo & đồng bộ `docs/CODEBASE_MAP.md` và `docs/REFERENCE_AUDIT.md` (kiểm kê trung thực 211 file tham khảo).
+- [x] **Ghi chú phát hành:** Đã tạo `ghichuphathanh.md`.
 - [ ] **Phase 2 (Nâng cao):** Room DB + FTS4, `llama.cpp` C++/JNI + KleidiAI/Vulkan, `WorkManager` HuggingFace downloader, full Web/Browser/RichRenderView KaTeX/Mermaid.
 
 ---
