@@ -1,6 +1,28 @@
 # Lộ Trình & Thiết Kế Dự Án ViviGpt
 
-> **Trạng thái hiện tại:** Đang trao đổi & chốt giao diện (chưa bắt đầu viết code Android/Gradle). Chỉ bắt đầu code khi người dùng xác nhận **"Bắt đầu code"**.
+> **Quy tắc làm việc (Bắt buộc):** Ưu tiên đọc `docs/CODEBASE_MAP.md` trước khi bắt đầu mọi tác vụ. Hạn chế quét toàn cục codebase — chỉ tìm kiếm/quét mở rộng khi thông tin trong codebase map bị thiếu hoặc sai lệch so với thực tế.
+
+> **Trạng thái hiện tại (Phase 1 — UI & Firebase AI Logic):** Đã hoàn thành hạ tầng 13 module, Firebase AI Logic, app icon, font, `:core:*`, toàn bộ `:feature:*:api` và phần lớn `:feature:chat:impl` (`compile_applet` build pass). Đang tạm dừng trước khi viết các màn hình UI còn lại, `:app` shell và tài liệu `docs/CODEBASE_MAP.md` / `ghichuphathanh.md`.
+
+### Tiến Độ Thực Tế (Đối Chiếu Trên Ổ Đĩa)
+- [x] **Firebase AI Logic & App Check:** Đã provision (`google-services.json`, `firebase_applet_config.xml`), hoàn thiện `AppCheckInitializer.kt` (`configureAppCheck`).
+- [x] **Nhận diện & Typography:** Custom adaptive launcher icon (đã xóa `.webp` mặc định), font local `Plus Jakarta Sans`, `Space Grotesk`, `JetBrains Mono`.
+- [x] **Cấu hình Gradle & Đa ngôn ngữ:** 13 module API/Impl, `libs.versions.toml`, `ENABLE_FIREBASE_AI_LOGIC`, `AndroidManifest.xml`, `locales_config.xml` (`en`, `vi`), `Theme.AppCompat.DayNight.NoActionBar`.
+- [x] **`:core:common`:** `CommonUtils.kt`, `PublicHttpAddresses.kt`, `SearchPassages.kt`.
+- [x] **`:core:model`:** `AiModels.kt`, `ChatModels.kt`, `SettingsModels.kt`.
+- [x] **`:core:designsystem`:** `strings.xml` + `values-vi/strings.xml`, `ViviColors.kt` (Light Pearl / Dark Obsidian / AMOLED), `ViviType.kt`, `ViviTheme.kt`, `ViviBrandLogo.kt`, `ViviComponents.kt` (`ViviScallopShape`).
+- [x] **`:core:data` (Phase 1):** `Repositories.kt`, `DataStoreSettingsRepository.kt`, `LocalRepositories.kt` *(lưu JSON cục bộ; Room DB + FTS4 để Phase 2)*.
+- [x] **`:core:llm`:** `AppCheckInitializer.kt`, `ViviAiGateway.kt` *(Firebase AI Logic primary/fallback + Gemini BYOK + Kilo AI Gateway)*.
+- [x] **4 module `:feature:*:api`:** `ChatRoutes.kt`, `LocalModelContract.kt`, `WebContract.kt`, `SettingsRoutes.kt`.
+- [x] **`:feature:chat:impl` (một phần):** `ChatContract.kt`, `ChatViewModel.kt`, `ChatHeaderAndEmptyState.kt`, `ChatMessagesAndRichCard.kt`, `ChatComposerAndSheets.kt`.
+- [ ] **`:feature:chat:impl` (còn lại):** `ChatScreen.kt`, `SavedAnswersScreen.kt`.
+- [ ] **`:feature:localmodel:impl`:** `LocalModelsViewModel.kt`, `LocalModelsScreen.kt`, `LocalInferenceBridgeImpl.kt` *(Phase 2: C++/JNI `llama.cpp` + WorkManager HF download)*.
+- [ ] **`:feature:web:impl`:** `WebAndVoiceViewModel.kt`, `WebAndVoiceSettingsScreen.kt`, `WebGroundingBridgeImpl.kt` *(Phase 2: full `WebFetchTool`/`BrowserReadTool`/WebView)*.
+- [ ] **`:feature:settings:impl`:** `SettingsViewModel.kt`, `SettingsScreen.kt`, `ProvidersScreen.kt`, `AppearanceAndLanguageScreen.kt`, `MemoryScreen.kt`, `StatsScreen.kt`.
+- [ ] **`:app` shell:** `ViviApplication.kt`, `AppContainer.kt`, `AppDrawer.kt`, `AppNavHost.kt`, cập nhật `MainActivity.kt` (`AppCompatActivity` + `configureAppCheck` + `enableEdgeToEdge`).
+- [x] **Tài liệu kỹ thuật:** Đã tạo `docs/CODEBASE_MAP.md`.
+- [ ] **Ghi chú phát hành:** Tạo `ghichuphathanh.md`.
+- [ ] **Phase 2 (Nâng cao):** Room DB + FTS4, `llama.cpp` C++/JNI + KleidiAI/Vulkan, `WorkManager` HuggingFace downloader, full Web/Browser/RichRenderView KaTeX/Mermaid.
 
 ---
 
@@ -156,5 +178,5 @@
 - **Mockup UI đã duyệt (6 ảnh PNG trong `/public/assets/aistudio/`):**
   - `file_00000000aedc920698e04250b1b8179e_611c3704.png` (Empty State), `file_00000000fc6c920694028acdd8c1e4a6_4484e14f.png` (Active Chat + Rich Table + Citations + Offline Toggle), `file_00000000bc189206807048dfa1520f49_0a9b70d8.png` (Model Picker + Local GGUF), `file_000000002ac892a79ff95de1f699a271_563286eb.png` (Navigation Drawer Neo-Glass), `file_0000000087a892a7972e972c92a0b94b_77dddc27.png` (Settings Home), `file_000000000d0492068f9304f3b4b4d55f_c0611897.png` (Providers BYOK & Web/Voice Subpages).
   - *Ghi chú tinh chỉnh khi code:* Dùng cùng bảng màu Indigo–Cyan + Neo-Glass cho cả Dark Mode và Light Mode; đảm bảo độ tương phản cao cho thẻ Rich Response ở cả 2 theme.
-- **Bước kế tiếp đang chờ chốt:**
-  - Chốt mockup **Giao diện Sáng (Light Mode)** & font chữ (nếu cần), sau đó bác nhắn **"Bắt đầu code"** để bắt đầu khởi tạo dự án, cấu hình Firebase AI Logic và code.
+- **Bước kế tiếp:**
+  - Hoàn thiện nốt UI Phase 1 theo từng nhóm file nhỏ (`ChatScreen.kt` + `SavedAnswersScreen.kt` -> `localmodel:impl` -> `web:impl` -> `settings:impl` -> `:app` shell), sau đó tạo `docs/CODEBASE_MAP.md` và `ghichuphathanh.md`, rồi chạy `compile_applet` xác nhận toàn bộ app chạy trên emulator.
