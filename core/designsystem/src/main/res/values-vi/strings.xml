@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="brand_name">ViviGpt</string>
+    <string name="brand_tagline">Trợ lý AI đa năng — Online &amp; Offline</string>
+
+    <!-- Navigation & Drawer -->
+    <string name="nav_open_drawer">Mở ngăn điều hướng</string>
+    <string name="nav_close_drawer">Đóng ngăn điều hướng</string>
+    <string name="nav_back">Quay lại</string>
+    <string name="nav_search_fts">Tìm kiếm tin nhắn (FTS4)…</string>
+    <string name="nav_filter_search">Bộ lọc tìm kiếm</string>
+    <string name="nav_new_chat">Cuộc trò chuyện mới</string>
+    <string name="nav_saved">Đã lưu</string>
+    <string name="nav_memory">Trí nhớ</string>
+    <string name="nav_offline_models">Model Offline</string>
+    <string name="nav_stats">Thống kê</string>
+    <string name="nav_pinned">Đã ghim</string>
+    <string name="nav_recent">Gần đây</string>
+    <string name="nav_providers">Nhà cung cấp AI</string>
+    <string name="nav_settings">Cài đặt</string>
+    <string name="nav_no_chats_match">Không có hội thoại nào khớp tìm kiếm</string>
+    <string name="nav_generating_status">Đang trả lời…</string>
+
+    <!-- Chat Header & Actions -->
+    <string name="chat_switch_model">Chuyển đổi mô hình AI</string>
+    <string name="chat_more_options">Tùy chọn khác</string>
+    <string name="chat_thinking_level">Mức độ suy luận</string>
+    <string name="chat_thinking_off">Tắt</string>
+    <string name="chat_thinking_minimal">Tối thiểu</string>
+    <string name="chat_thinking_low">Thấp</string>
+    <string name="chat_thinking_medium">Trung bình</string>
+    <string name="chat_thinking_high">Cao</string>
+    <string name="chat_search_depth">Độ sâu tìm kiếm Web</string>
+    <string name="chat_search_depth_off">Tắt</string>
+    <string name="chat_search_depth_off_desc">Tắt tìm kiếm · vẫn đọc được liên kết trực tiếp</string>
+    <string name="chat_search_depth_instant">Tức thì</string>
+    <string name="chat_search_depth_instant_desc">Tối đa 5 nguồn web</string>
+    <string name="chat_search_depth_auto">Tự động</string>
+    <string name="chat_search_depth_auto_desc">Trợ lý tự quyết định</string>
+    <string name="chat_search_depth_deep">Tìm kiếm sâu</string>
+    <string name="chat_search_depth_deep_desc">Tối đa 20 nguồn web</string>
+    <string name="chat_search_depth_research">Nghiên cứu sâu</string>
+    <string name="chat_search_depth_research_desc">Tối đa 50 nguồn web</string>
+    <string name="chat_search_depth_max">Nghiên cứu tối đa</string>
+    <string name="chat_search_depth_max_desc">Tối đa 100 nguồn web</string>
+    <string name="chat_pin_conversation">Ghim hội thoại</string>
+    <string name="chat_unpin_conversation">Bỏ ghim hội thoại</string>
+    <string name="chat_archive_conversation">Lưu trữ hội thoại</string>
+    <string name="chat_delete_conversation">Xóa hội thoại</string>
+    <string name="chat_find_in_chat">Tìm trong hội thoại</string>
+    <string name="chat_clear_chat">Làm mới cuộc trò chuyện</string>
+    <string name="chat_side_question_menu">Câu hỏi bên lề (/btw)</string>
+
+    <!-- Chat Empty State & Starters -->
+    <string name="chat_personalize">Cá nhân hóa</string>
+    <string name="chat_personalize_default">Trợ lý cân bằng</string>
+    <string name="chat_personalize_concise">Ngắn gọn &amp; Trực diện</string>
+    <string name="chat_personalize_tutor">Gia sư tận tâm</string>
+    <string name="chat_personalize_coder">Kiến trúc sư kỹ thuật</string>
+    <string name="chat_starter_explain">Giải thích</string>
+    <string name="chat_starter_explain_prompt">Hãy giải thích thật dễ hiểu kèm ví dụ về: </string>
+    <string name="chat_starter_ideas">Ý tưởng</string>
+    <string name="chat_starter_ideas_prompt">Gợi ý các ý tưởng sáng tạo và thực tế cho: </string>
+    <string name="chat_starter_draft">Soạn thảo</string>
+    <string name="chat_starter_draft_prompt">Soạn thảo nội dung mạch lạc, chuyên nghiệp về: </string>
+    <string name="chat_starter_deep_analyze">Phân tích sâu</string>
+    <string name="chat_starter_deep_analyze_prompt">Phân tích đa chiều và so sánh ưu nhược điểm của: </string>
+
+    <!-- Composer & Voice -->
+    <string name="composer_hint">Hỏi ViviGpt…</string>
+    <string name="composer_listening">Đang lắng nghe…</string>
+    <string name="composer_add_attachment">Đính kèm hoặc lệnh nhanh</string>
+    <string name="composer_attach_image">Đính kèm ảnh</string>
+    <string name="composer_attach_file">Đính kèm tài liệu</string>
+    <string name="composer_slash_btw">Hỏi bên lề (/btw)</string>
+    <string name="composer_improve_prompt">Cải thiện câu hỏi</string>
+    <string name="composer_voice_input">Nhập bằng giọng nói</string>
+    <string name="composer_stop_voice">Dừng ghi âm</string>
+    <string name="composer_send">Gửi tin nhắn</string>
+    <string name="composer_stop_generation">Dừng trả lời</string>
+    <string name="composer_offline_web_search">Offline Web Search</string>
+    <string name="composer_on">BẬT</string>
+    <string name="composer_off">TẮT</string>
+    <string name="composer_mic_permission_denied">Cần cấp quyền Micro để nhập liệu bằng giọng nói.</string>
+    <string name="composer_speech_unavailable">Thiết bị chưa bật dịch vụ nhận diện giọng nói.</string>
+
+    <!-- Chat Messages & Actions -->
+    <string name="msg_reasoning_summary">Đã đọc %1$d nguồn web · Suy luận %2$s</string>
+    <string name="msg_reasoning_only">Suy luận %1$s</string>
+    <string name="msg_thinking_live">Đang suy nghĩ…</string>
+    <string name="msg_citations_title">Nguồn tham khảo</string>
+    <string name="msg_copy">Sao chép</string>
+    <string name="msg_copied">Đã sao chép nội dung</string>
+    <string name="msg_read_aloud">Đọc to câu trả lời</string>
+    <string name="msg_stop_reading">Dừng đọc</string>
+    <string name="msg_save_answer">Lưu câu trả lời</string>
+    <string name="msg_saved_toast">Đã lưu câu trả lời</string>
+    <string name="msg_regenerate">Tạo lại câu trả lời</string>
+    <string name="msg_version_counter">%1$d/%2$d</string>
+    <string name="msg_quote_reply">Trích dẫn trả lời</string>
+    <string name="msg_open_source">Mở liên kết nguồn</string>
+
+    <!-- Side Question (/btw) & Saved Answers -->
+    <string name="btw_title">Hỏi nhanh bên lề (/btw)</string>
+    <string name="btw_subtitle">Hỏi nhanh một chi tiết mà không làm loãng mạch hội thoại chính.</string>
+    <string name="btw_input_hint">Nhập câu hỏi bên lề…</string>
+    <string name="btw_ask">Hỏi ngay</string>
+    <string name="saved_answers_title">Câu trả lời đã lưu</string>
+    <string name="saved_answers_empty">Chưa có câu trả lời nào được lưu. Nhấn biểu tượng dấu trang dưới câu trả lời để lưu.</string>
+
+    <!-- Prompt Improvement -->
+    <string name="improve_title">Câu hỏi đã tối ưu</string>
+    <string name="improve_apply">Dùng câu hỏi này</string>
+    <string name="improve_cancel">Giữ nguyên bản gốc</string>
+
+    <!-- Model Picker Bottom Sheet -->
+    <string name="model_picker_title">Chọn mô hình AI</string>
+    <string name="model_picker_close">Đóng bảng chọn mô hình</string>
+    <string name="model_gemini_free_title">Gemini Free (No Key)</string>
+    <string name="model_gemini_free_badge">Miễn phí</string>
+    <string name="model_gemini_byok_title">Gemini BYOK (Personal Key)</string>
+    <string name="model_gemini_byok_sub">Sử dụng API key cá nhân của bạn</string>
+    <string name="model_gemini_byok_ready">Đã có key</string>
+    <string name="model_gemini_byok_missing">Chưa có key</string>
+    <string name="model_kilo_title">Kilo Gateway (No Key)</string>
+    <string name="model_kilo_badge">Free</string>
+    <string name="model_offline_title">Offline Engine (llama.cpp GGUF)</string>
+    <string name="model_manage_local">Quản lý mô hình</string>
+    <string name="model_firebase_disabled_badge">Đang tắt</string>
+
+    <!-- Local GGUF Models Screen -->
+    <string name="local_models_title">Mô hình GGUF cục bộ</string>
+    <string name="local_device_ram">Bộ nhớ thiết bị (RAM)</string>
+    <string name="local_internal_storage">Lưu trữ nội bộ</string>
+    <string name="local_hf_search_hint">Tìm kiếm model trên HuggingFace…</string>
+    <string name="local_import_gguf">+ Import .gguf</string>
+    <string name="local_status_ready">Đã tải xong</string>
+    <string name="local_status_downloading">Đang tải… %1$.1f MB/s</string>
+    <string name="local_status_paused">Đã tạm dừng</string>
+    <string name="local_status_queued">Đang chờ tải xuống…</string>
+    <string name="local_model_settings">Cài đặt mô hình</string>
+    <string name="local_model_settings_sub">Ngữ cảnh, số token, luồng CPU, ưu tiên GPU…</string>
+    <string name="local_context_length">Độ dài ngữ cảnh: %1$d</string>
+    <string name="local_cpu_threads">Số luồng CPU: %1$d</string>
+    <string name="local_max_tokens">Token đầu ra tối đa: %1$d</string>
+    <string name="local_prefer_vulkan">Ưu tiên tăng tốc GPU Vulkan</string>
+    <string name="local_phase2_notice">Bộ suy luận llama.cpp &amp; tải nền HuggingFace sẽ kích hoạt ở pha Backend; file .gguf bạn import sẽ được ghi nhận sẵn.</string>
+    <string name="local_imported_toast">Đã chọn file GGUF: %1$s</string>
+
+    <!-- Settings Home & Subpages -->
+    <string name="settings_title">Cài đặt</string>
+    <string name="settings_subtitle">Tùy chỉnh nhà cung cấp AI, giao diện, ngôn ngữ và trí nhớ</string>
+    <string name="settings_search_hint">Tìm kiếm cài đặt…</string>
+    <string name="settings_item_providers">Nhà cung cấp &amp; API Key</string>
+    <string name="settings_item_providers_sub">Gemini Free, Gemini BYOK, Kilo Free, OpenAI/Anthropic</string>
+    <string name="settings_item_web_voice">Tìm kiếm Web &amp; Giọng nói</string>
+    <string name="settings_item_web_voice_sub">Độ sâu tìm kiếm, Offline Web Search, STT &amp; tốc độ đọc TTS</string>
+    <string name="settings_item_appearance">Giao diện &amp; Ngôn ngữ</string>
+    <string name="settings_item_appearance_sub">Sáng/Tối Neo-Glass, Dynamic Color, Tiếng Việt / English</string>
+    <string name="settings_item_memory">Trí nhớ dài hạn</string>
+    <string name="settings_item_memory_sub">%1$d ghi chú đã lưu qua các hội thoại</string>
+    <string name="settings_item_stats">Thống kê &amp; Token</string>
+    <string name="settings_item_stats_sub">Lượng token đã dùng, cache hit, lượt gọi theo mô hình</string>
+    <string name="settings_item_local_models">Mô hình Offline GGUF</string>
+    <string name="settings_item_local_models_sub">Mô hình llama.cpp trên máy &amp; dung lượng</string>
+    <string name="settings_biometric_lock">Khóa sinh trắc học</string>
+    <string name="settings_biometric_lock_sub">Yêu cầu xác thực thiết bị khi mở ứng dụng</string>
+
+    <!-- Providers & BYOK Subpage -->
+    <string name="providers_title">Nhà cung cấp &amp; API Key</string>
+    <string name="providers_subtitle">Cấu hình các nhà cung cấp AI và quản lý API key của bạn</string>
+    <string name="providers_gemini_free_title">1. Gemini Free (Firebase)</string>
+    <string name="providers_gemini_free_desc">Sử dụng Gemini miễn phí qua Firebase AI Logic (bảo vệ bằng App Check)</string>
+    <string name="providers_gemini_byok_title">2. Gemini BYOK (Key cá nhân)</string>
+    <string name="providers_gemini_byok_desc">Sử dụng API key cá nhân của bạn cho Gemini</string>
+    <string name="providers_your_api_key">API Key của bạn</string>
+    <string name="providers_api_key_hint">Nhập API Key…</string>
+    <string name="providers_paste_verify">Dán Key &amp; Kiểm tra</string>
+    <string name="providers_select_model">Chọn Model</string>
+    <string name="providers_kilo_title">3. Kilo AI Gateway (kilo-auto/free)</string>
+    <string name="providers_kilo_desc">Sử dụng Kilo AI Gateway với định tuyến miễn phí tự động</string>
+    <string name="providers_add_custom">+ Thêm OpenAI/Anthropic Key</string>
+    <string name="providers_key_saved">Đã lưu API Key</string>
+    <string name="providers_key_valid">Kiểm tra kết nối thành công</string>
+    <string name="providers_key_invalid">Kiểm tra thất bại: %1$s</string>
+    <string name="providers_custom_dialog_title">Thêm Endpoint tùy chỉnh</string>
+    <string name="providers_custom_name">Tên hiển thị</string>
+    <string name="providers_custom_url">Base URL (VD: https://api.openai.com/v1)</string>
+    <string name="providers_custom_model">Mã Model</string>
+    <string name="providers_custom_save">Lưu cấu hình</string>
+    <string name="providers_custom_cancel">Hủy</string>
+
+    <!-- Web Search & Voice Subpage -->
+    <string name="web_voice_title">Tìm kiếm Web &amp; Giọng nói</string>
+    <string name="web_voice_subtitle">Kích hoạt tìm kiếm web và tùy chỉnh giọng nói cho ViviGpt</string>
+    <string name="web_search_card_title">Web Search</string>
+    <string name="web_search_card_sub">Tìm kiếm thông tin mới nhất từ Internet</string>
+    <string name="web_keyless_title">Keyless Multi-Engine</string>
+    <string name="web_keyless_sub">Tự động chọn nhiều công cụ tìm kiếm không cần key</string>
+    <string name="web_offline_allow_title">Cho phép Web Search trên Model Offline</string>
+    <string name="web_offline_allow_sub">Cho phép tìm kiếm web ngay cả khi đang dùng model offline.</string>
+    <string name="voice_card_title">Voice &amp; TTS</string>
+    <string name="voice_stt_title">Speech-to-Text</string>
+    <string name="voice_stt_sub">Nhận diện giọng nói và chuyển thành văn bản</string>
+    <string name="voice_stt_google">Android STT</string>
+    <string name="voice_stt_groq">Groq Whisper</string>
+    <string name="voice_tts_title">Đọc to câu trả lời (TTS)</string>
+    <string name="voice_tts_sub">Điều chỉnh tốc độ đọc</string>
+    <string name="voice_tts_info">Hỗ trợ nhiều giọng nói tự nhiên (tiếng Việt, tiếng Anh).</string>
+    <string name="voice_tts_test">Nghe thử</string>
+    <string name="voice_tts_sample_text">Xin chào, tôi là ViviGpt, sẵn sàng hỗ trợ bạn cả online và offline.</string>
+
+    <!-- Appearance & Language Subpage -->
+    <string name="appearance_title">Giao diện &amp; Ngôn ngữ</string>
+    <string name="appearance_theme_section">Giao diện màu sắc</string>
+    <string name="appearance_theme_system">Theo hệ thống</string>
+    <string name="appearance_theme_light">Giao diện Sáng (Neo-Glass)</string>
+    <string name="appearance_theme_dark">Giao diện Tối (Neo-Glass)</string>
+    <string name="appearance_theme_amoled">AMOLED Đen thuần</string>
+    <string name="appearance_dynamic_color">Màu động Material You</string>
+    <string name="appearance_dynamic_color_sub">Đồng bộ màu nhấn theo hình nền thiết bị (Android 12+)</string>
+    <string name="appearance_glass">Hiệu ứng kính mờ Neo-Glass</string>
+    <string name="appearance_glass_sub">Thẻ trong suốt tinh tế kèm viền sáng 1dp</string>
+    <string name="appearance_language_section">Ngôn ngữ ứng dụng</string>
+    <string name="appearance_language_system">Theo hệ thống</string>
+    <string name="appearance_language_vi">Tiếng Việt</string>
+    <string name="appearance_language_en">English</string>
+
+    <!-- Memory Screen -->
+    <string name="memory_title">Trí nhớ dài hạn</string>
+    <string name="memory_enable_title">Ghi nhớ sở thích &amp; ngữ cảnh</string>
+    <string name="memory_enable_sub">Tự động chia sẻ thông tin đã lưu xuyên suốt các hội thoại</string>
+    <string name="memory_add_hint">Thêm thông tin hoặc sở thích để ViviGpt ghi nhớ…</string>
+    <string name="memory_add_button">Thêm</string>
+    <string name="memory_empty">Chưa có ghi chú trí nhớ nào.</string>
+    <string name="memory_delete">Xóa ghi chú</string>
+    <string name="memory_pin">Ghim ghi chú</string>
+
+    <!-- Stats Screen -->
+    <string name="stats_title">Thống kê sử dụng</string>
+    <string name="stats_range_today">Hôm nay</string>
+    <string name="stats_range_week">Tuần</string>
+    <string name="stats_range_month">Tháng</string>
+    <string name="stats_range_all">Tất cả</string>
+    <string name="stats_total_tokens">Tổng số Token</string>
+    <string name="stats_requests_count">Đã ghi nhận %1$d lượt gọi</string>
+    <string name="stats_input_tokens">Token đầu vào</string>
+    <string name="stats_output_tokens">Token đầu ra</string>
+    <string name="stats_cache_hit">Đọc từ Cache</string>
+    <string name="stats_by_provider">Theo mô hình AI</string>
+    <string name="stats_empty">Hãy gửi tin nhắn để bắt đầu ghi nhận thống kê token trên máy.</string>
+
+    <!-- Error & Status -->
+    <string name="error_firebase_disabled">Gemini Free (Firebase) đang tắt trong cấu hình build hoặc Cài đặt. Hãy chuyển sang Gemini BYOK, Kilo Gateway hoặc Offline GGUF.</string>
+    <string name="error_missing_byok">Vui lòng nhập Gemini API Key cá nhân trong Cài đặt → Nhà cung cấp AI trước.</string>
+    <string name="error_offline_engine_pending">Bộ chạy GGUF cục bộ (llama.cpp) sẽ kích hoạt ở pha Backend. Bạn có thể chuyển sang chế độ Online hoặc quản lý file .gguf trong mục Model Offline.</string>
+    <string name="error_generation_timeout">Yêu cầu quá thời gian chờ. Vui lòng thử lại hoặc đổi mô hình.</string>
+</resources>

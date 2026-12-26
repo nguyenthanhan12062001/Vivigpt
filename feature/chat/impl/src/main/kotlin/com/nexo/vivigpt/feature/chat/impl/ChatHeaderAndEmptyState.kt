@@ -1,0 +1,665 @@
+package com.nexo.vivigpt.feature.chat.impl
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Analytics
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.School
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import com.nexo.vivigpt.core.designsystem.R
+import com.nexo.vivigpt.core.designsystem.components.ViviBrandLogo
+import com.nexo.vivigpt.core.designsystem.components.ViviGlassCard
+import com.nexo.vivigpt.core.designsystem.components.ViviGlassIconButton
+import com.nexo.vivigpt.core.designsystem.components.ViviScallopShape
+import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
+import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
+import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
+import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
+import com.nexo.vivigpt.core.model.AiProviderKind
+import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.ThinkingLevelOption
+
+@Composable
+internal fun ViviChatHeader(
+    state: ChatUiState,
+    onOpenDrawer: () -> Unit,
+    onEvent: (ChatUiEvent) -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalViviGlass.current
+    var searchMenuOpen by remember { mutableStateOf(false) }
+    var moreMenuOpen by remember { mutableStateOf(false) }
+    var thinkingMenuOpen by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        ViviGlassIconButton(
+            onClick = onOpenDrawer,
+            modifier = Modifier.testTag("drawer_toggle_button"),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Menu,
+                contentDescription = stringResource(R.string.nav_open_drawer),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+
+        // Center Model Picker + Thinking Badge capsule
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(50))
+                .clickable { onEvent(ChatUiEvent.SetModelPickerOpen(true)) }
+                .testTag("model_picker_button"),
+            shape = RoundedCornerShape(50),
+            color = glass.glassSurfaceElevated,
+            border = BorderStroke(1.dp, glass.glassBorder),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (state.messages.isNotEmpty()) {
+                    ViviBrandLogo(size = 20.dp, showOrbit = false)
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        tint = ViviCyan,
+                        modifier = Modifier.size(17.dp),
+                    )
+                }
+                Text(
+                    text = "${state.activeModelLabel} • ${state.activeBadgeLabel}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (state.settings.activeProvider != AiProviderKind.KILO_GATEWAY) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = scheme.primaryContainer.copy(alpha = 0.85f),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable { thinkingMenuOpen = true },
+                    ) {
+                        Text(
+                            text = state.settings.thinkingLevel.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = scheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        )
+                    }
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = stringResource(R.string.chat_switch_model),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            DropdownMenu(
+                expanded = thinkingMenuOpen,
+                onDismissRequest = { thinkingMenuOpen = false },
+            ) {
+                Text(
+                    text = stringResource(R.string.chat_thinking_level),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                val options = if (state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
+                    listOf(ThinkingLevelOption.LOW, ThinkingLevelOption.MEDIUM, ThinkingLevelOption.HIGH)
+                } else {
+                    ThinkingLevelOption.entries
+                }
+                options.forEach { level ->
+                    DropdownMenuItem(
+                        text = { Text(localizedThinkingLabel(level)) },
+                        trailingIcon = {
+                            if (state.settings.thinkingLevel == level) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+                            }
+                        },
+                        onClick = {
+                            thinkingMenuOpen = false
+                            onEvent(ChatUiEvent.SetThinkingLevel(level))
+                        },
+                    )
+                }
+            }
+        }
+
+        // Globe Search Depth button
+        Box {
+            val depthActive = state.settings.searchDepth != SearchDepth.OFF &&
+                state.settings.searchDepth != SearchDepth.AUTO
+            ViviGlassIconButton(
+                onClick = { searchMenuOpen = true },
+                containerColor = if (depthActive) scheme.primaryContainer else glass.glassSurfaceElevated,
+                contentColor = if (depthActive) scheme.onPrimaryContainer else scheme.onSurface,
+                modifier = Modifier.testTag("search_depth_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.TravelExplore,
+                    contentDescription = stringResource(R.string.chat_search_depth),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = searchMenuOpen,
+                onDismissRequest = { searchMenuOpen = false },
+            ) {
+                SearchDepth.entries.forEach { depth ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(localizedSearchDepthTitle(depth), style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    localizedSearchDepthDesc(depth),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                        },
+                        trailingIcon = {
+                            if (state.settings.searchDepth == depth) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+                            }
+                        },
+                        onClick = {
+                            searchMenuOpen = false
+                            onEvent(ChatUiEvent.SetSearchDepth(depth))
+                        },
+                    )
+                }
+            }
+        }
+
+        // Overflow menu button
+        Box {
+            ViviGlassIconButton(
+                onClick = { moreMenuOpen = true },
+                modifier = Modifier.testTag("chat_more_button"),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreVert,
+                    contentDescription = stringResource(R.string.chat_more_options),
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            DropdownMenu(
+                expanded = moreMenuOpen,
+                onDismissRequest = { moreMenuOpen = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_side_question_menu)) },
+                    leadingIcon = { Icon(Icons.Outlined.Forum, contentDescription = null) },
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.SetSideQuestionOpen(true))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_find_in_chat)) },
+                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
+                    enabled = state.messages.isNotEmpty(),
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.ToggleFindBar(true))
+                    },
+                )
+                if (state.sessionId != null) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (state.isPinned) R.string.chat_unpin_conversation
+                                    else R.string.chat_pin_conversation,
+                                ),
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onEvent(ChatUiEvent.TogglePinCurrentSession)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.chat_archive_conversation)) },
+                        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onEvent(ChatUiEvent.ArchiveCurrentSession)
+                        },
+                    )
+                }
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_clear_chat)) },
+                    leadingIcon = { Icon(Icons.Outlined.Refresh, contentDescription = null) },
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.ClearCurrentSession)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ViviChatEmptyState(
+    state: ChatUiState,
+    onEvent: (ChatUiEvent) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalViviGlass.current
+    val imeVisible = WindowInsets.isImeVisible
+    var personaMenuOpen by remember { mutableStateOf(false) }
+
+    val explainPrompt = stringResource(R.string.chat_starter_explain_prompt)
+    val ideasPrompt = stringResource(R.string.chat_starter_ideas_prompt)
+    val draftPrompt = stringResource(R.string.chat_starter_draft_prompt)
+    val analyzePrompt = stringResource(R.string.chat_starter_deep_analyze_prompt)
+
+    val starters = listOf(
+        Triple(Icons.Outlined.School, stringResource(R.string.chat_starter_explain), explainPrompt),
+        Triple(Icons.Outlined.Lightbulb, stringResource(R.string.chat_starter_ideas), ideasPrompt),
+        Triple(Icons.Outlined.EditNote, stringResource(R.string.chat_starter_draft), draftPrompt),
+        Triple(Icons.Outlined.Analytics, stringResource(R.string.chat_starter_deep_analyze), analyzePrompt),
+    )
+
+    BoxWithConstraints(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val wideLayout = maxWidth >= 720.dp && maxWidth > maxHeight * 1.15f
+        val heroBlock: @Composable () -> Unit = {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                ViviBrandLogo(size = 84.dp, showOrbit = true)
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = buildAnnotatedString {
+                        withStyle(SpanStyle(color = scheme.onBackground, fontWeight = FontWeight.Bold)) {
+                            append("Vivi")
+                        }
+                        withStyle(
+                            SpanStyle(
+                                brush = Brush.linearGradient(listOf(ViviViolet, ViviCyan)),
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        ) {
+                            append("Gpt")
+                        }
+                    },
+                    style = MaterialTheme.typography.displayMedium,
+                    textAlign = TextAlign.Center,
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.brand_tagline),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = scheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                )
+                Spacer(Modifier.height(14.dp))
+                Box {
+                    val activePreset = PersonalizationPresets.all
+                        .firstOrNull { it.id == state.settings.personalizationId }
+                        ?: PersonalizationPresets.all.first()
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = glass.glassSurfaceElevated,
+                        border = BorderStroke(1.dp, glass.glassBorder),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable { personaMenuOpen = true }
+                            .testTag("personalization_button"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.PersonOutline,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (activePreset.id == "default") {
+                                    stringResource(R.string.chat_personalize)
+                                } else {
+                                    localizedPersonalizeName(activePreset.id)
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.onSurface,
+                            )
+                            Icon(
+                                imageVector = Icons.Filled.KeyboardArrowDown,
+                                contentDescription = null,
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = personaMenuOpen,
+                        onDismissRequest = { personaMenuOpen = false },
+                    ) {
+                        PersonalizationPresets.all.forEach { preset ->
+                            DropdownMenuItem(
+                                text = { Text(localizedPersonalizeName(preset.id)) },
+                                trailingIcon = {
+                                    if (state.settings.personalizationId == preset.id) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+                                    }
+                                },
+                                onClick = {
+                                    personaMenuOpen = false
+                                    onEvent(ChatUiEvent.SetPersonalization(preset.id))
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val startersBlock: @Composable () -> Unit = {
+            AnimatedContent(
+                targetState = imeVisible,
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
+                label = "starterMode",
+            ) { compact ->
+                if (compact) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        starters.forEachIndexed { idx, (icon, label, prompt) ->
+                            val accent = starterTintColor(idx)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = glass.glassSurfaceElevated,
+                                border = BorderStroke(1.dp, glass.glassBorder),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onEvent(ChatUiEvent.PrefillPrompt(prompt)) },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                                    Text(label, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 560.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        starters.chunked(2).forEachIndexed { rowIdx, pair ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Min),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                pair.forEachIndexed { colIdx, (icon, label, prompt) ->
+                                    val idx = rowIdx * 2 + colIdx
+                                    val shape = starterExpressiveShape(idx)
+                                    val accent = starterTintColor(idx)
+                                    ViviGlassCard(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .heightIn(min = 104.dp)
+                                            .testTag("starter_card_$idx"),
+                                        shape = RoundedCornerShape(24.dp),
+                                        onClick = { onEvent(ChatUiEvent.PrefillPrompt(prompt)) },
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .padding(16.dp),
+                                            verticalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(40.dp)
+                                                        .background(accent.copy(alpha = 0.16f), shape),
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = icon,
+                                                        contentDescription = null,
+                                                        tint = accent,
+                                                        modifier = Modifier.size(20.dp),
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.height(12.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = label,
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Outlined.ChevronRight,
+                                                    contentDescription = null,
+                                                    tint = scheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (wideLayout) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 1040.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 32.dp, vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(32.dp),
+            ) {
+                Box(Modifier.weight(0.95f)) { heroBlock() }
+                Box(Modifier.weight(1.05f)) { startersBlock() }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(vertical = 16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                heroBlock()
+                Spacer(Modifier.height(26.dp))
+                startersBlock()
+            }
+        }
+    }
+}
+
+private fun starterExpressiveShape(index: Int): Shape = when (index % 4) {
+    0 -> ViviScallopShape(lobes = 4, depthFraction = 0.14f)
+    1 -> ViviScallopShape(lobes = 8, depthFraction = 0.12f)
+    2 -> ViviScallopShape(lobes = 4, depthFraction = 0.22f)
+    else -> ViviScallopShape(lobes = 6, depthFraction = 0.15f)
+}
+
+private fun starterTintColor(index: Int): Color = when (index % 4) {
+    0 -> ViviViolet
+    1 -> Color(0xFF38BDF8)
+    2 -> ViviCyan
+    else -> ViviIndigo
+}
+
+@Composable
+private fun localizedPersonalizeName(id: String): String = when (id) {
+    "concise" -> stringResource(R.string.chat_personalize_concise)
+    "tutor" -> stringResource(R.string.chat_personalize_tutor)
+    "coder" -> stringResource(R.string.chat_personalize_coder)
+    else -> stringResource(R.string.chat_personalize_default)
+}
+
+@Composable
+private fun localizedThinkingLabel(level: ThinkingLevelOption): String = when (level) {
+    ThinkingLevelOption.OFF -> stringResource(R.string.chat_thinking_off)
+    ThinkingLevelOption.MINIMAL -> stringResource(R.string.chat_thinking_minimal)
+    ThinkingLevelOption.LOW -> stringResource(R.string.chat_thinking_low)
+    ThinkingLevelOption.MEDIUM -> stringResource(R.string.chat_thinking_medium)
+    ThinkingLevelOption.HIGH -> stringResource(R.string.chat_thinking_high)
+}
+
+@Composable
+internal fun localizedSearchDepthTitle(depth: SearchDepth): String = when (depth) {
+    SearchDepth.OFF -> stringResource(R.string.chat_search_depth_off)
+    SearchDepth.INSTANT -> stringResource(R.string.chat_search_depth_instant)
+    SearchDepth.AUTO -> stringResource(R.string.chat_search_depth_auto)
+    SearchDepth.DEEP -> stringResource(R.string.chat_search_depth_deep)
+    SearchDepth.DEEP_RESEARCH -> stringResource(R.string.chat_search_depth_research)
+    SearchDepth.MAX_RESEARCH -> stringResource(R.string.chat_search_depth_max)
+}
+
+@Composable
+private fun localizedSearchDepthDesc(depth: SearchDepth): String = when (depth) {
+    SearchDepth.OFF -> stringResource(R.string.chat_search_depth_off_desc)
+    SearchDepth.INSTANT -> stringResource(R.string.chat_search_depth_instant_desc)
+    SearchDepth.AUTO -> stringResource(R.string.chat_search_depth_auto_desc)
+    SearchDepth.DEEP -> stringResource(R.string.chat_search_depth_deep_desc)
+    SearchDepth.DEEP_RESEARCH -> stringResource(R.string.chat_search_depth_research_desc)
+    SearchDepth.MAX_RESEARCH -> stringResource(R.string.chat_search_depth_max_desc)
+}

@@ -1,0 +1,199 @@
+package com.nexo.vivigpt.core.data
+
+import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.nexo.vivigpt.core.model.AiProviderKind
+import com.nexo.vivigpt.core.model.AppLanguage
+import com.nexo.vivigpt.core.model.AppSettingsState
+import com.nexo.vivigpt.core.model.CustomOpenAiEndpoint
+import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.ThemeMode
+import com.nexo.vivigpt.core.model.ThinkingLevelOption
+import com.nexo.vivigpt.core.model.VoiceEngine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val Context.viviSettingsDataStore by preferencesDataStore(name = "vivigpt_settings")
+
+class DataStoreSettingsRepository(
+    private val context: Context,
+) : SettingsRepository {
+
+    private val json = Json { ignoreUnknownKeys = true }
+
+    override val settings: Flow<AppSettingsState> = context.viviSettingsDataStore.data.map { prefs ->
+        val customEndpoints = prefs[KEY_CUSTOM_ENDPOINTS]?.let { raw ->
+            runCatching { json.decodeFromString<List<CustomOpenAiEndpoint>>(raw) }.getOrDefault(emptyList())
+        }.orEmpty()
+
+        AppSettingsState(
+            themeMode = prefs[KEY_THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
+            dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
+            glassEnabled = prefs[KEY_GLASS_ENABLED] ?: true,
+            appLanguage = prefs[KEY_LANGUAGE]?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() } ?: AppLanguage.SYSTEM,
+            firebaseFreeEnabled = prefs[KEY_FIREBASE_FREE] ?: true,
+            geminiByokEnabled = prefs[KEY_GEMINI_BYOK] ?: true,
+            geminiByokKey = prefs[KEY_GEMINI_BYOK_KEY].orEmpty(),
+            geminiByokModelId = prefs[KEY_GEMINI_BYOK_MODEL] ?: "gemini-4-hydrogen",
+            kiloGatewayEnabled = prefs[KEY_KILO_ENABLED] ?: true,
+            customEndpoints = customEndpoints,
+            activeProvider = prefs[KEY_ACTIVE_PROVIDER]?.let { runCatching { AiProviderKind.valueOf(it) }.getOrNull() }
+                ?: AiProviderKind.GEMINI_FREE_FIREBASE,
+            activeModelId = prefs[KEY_ACTIVE_MODEL] ?: "gemini-4-hydrogen",
+            thinkingLevel = prefs[KEY_THINKING_LEVEL]?.let { runCatching { ThinkingLevelOption.valueOf(it) }.getOrNull() }
+                ?: ThinkingLevelOption.LOW,
+            searchDepth = prefs[KEY_SEARCH_DEPTH]?.let { runCatching { SearchDepth.valueOf(it) }.getOrNull() }
+                ?: SearchDepth.AUTO,
+            keylessMultiEngineSearch = prefs[KEY_KEYLESS_SEARCH] ?: true,
+            allowWebSearchOnOfflineModels = prefs[KEY_ALLOW_OFFLINE_WEB] ?: false,
+            offlineWebSearchToggleInChat = prefs[KEY_OFFLINE_WEB_CHAT_TOGGLE] ?: false,
+            voiceEngine = prefs[KEY_VOICE_ENGINE]?.let { runCatching { VoiceEngine.valueOf(it) }.getOrNull() }
+                ?: VoiceEngine.INBUILT,
+            groqApiKey = prefs[KEY_GROQ_KEY].orEmpty(),
+            ttsRate = prefs[KEY_TTS_RATE] ?: 1.0f,
+            memoryEnabled = prefs[KEY_MEMORY_ENABLED] ?: true,
+            biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
+            personalizationId = prefs[KEY_PERSONALIZATION] ?: "default",
+        )
+    }
+
+    override suspend fun setThemeMode(mode: ThemeMode) {
+        context.viviSettingsDataStore.edit { it[KEY_THEME_MODE] = mode.name }
+    }
+
+    override suspend fun setDynamicColor(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_DYNAMIC_COLOR] = enabled }
+    }
+
+    override suspend fun setGlassEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_GLASS_ENABLED] = enabled }
+    }
+
+    override suspend fun setAppLanguage(language: AppLanguage) {
+        context.viviSettingsDataStore.edit { it[KEY_LANGUAGE] = language.name }
+    }
+
+    override suspend fun setFirebaseFreeEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_FIREBASE_FREE] = enabled }
+    }
+
+    override suspend fun setGeminiByokEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_GEMINI_BYOK] = enabled }
+    }
+
+    override suspend fun setGeminiByokKey(key: String) {
+        context.viviSettingsDataStore.edit { it[KEY_GEMINI_BYOK_KEY] = key.trim() }
+    }
+
+    override suspend fun setGeminiByokModelId(modelId: String) {
+        context.viviSettingsDataStore.edit { it[KEY_GEMINI_BYOK_MODEL] = modelId }
+    }
+
+    override suspend fun setKiloGatewayEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_KILO_ENABLED] = enabled }
+    }
+
+    override suspend fun addCustomEndpoint(endpoint: CustomOpenAiEndpoint) {
+        context.viviSettingsDataStore.edit { prefs ->
+            val current = prefs[KEY_CUSTOM_ENDPOINTS]?.let { raw ->
+                runCatching { json.decodeFromString<List<CustomOpenAiEndpoint>>(raw) }.getOrDefault(emptyList())
+            }.orEmpty()
+            prefs[KEY_CUSTOM_ENDPOINTS] = json.encodeToString(current + endpoint)
+        }
+    }
+
+    override suspend fun removeCustomEndpoint(id: String) {
+        context.viviSettingsDataStore.edit { prefs ->
+            val current = prefs[KEY_CUSTOM_ENDPOINTS]?.let { raw ->
+                runCatching { json.decodeFromString<List<CustomOpenAiEndpoint>>(raw) }.getOrDefault(emptyList())
+            }.orEmpty()
+            prefs[KEY_CUSTOM_ENDPOINTS] = json.encodeToString(current.filterNot { it.id == id })
+        }
+    }
+
+    override suspend fun setActiveModel(provider: AiProviderKind, modelId: String) {
+        context.viviSettingsDataStore.edit {
+            it[KEY_ACTIVE_PROVIDER] = provider.name
+            it[KEY_ACTIVE_MODEL] = modelId
+        }
+    }
+
+    override suspend fun setThinkingLevel(level: ThinkingLevelOption) {
+        context.viviSettingsDataStore.edit { it[KEY_THINKING_LEVEL] = level.name }
+    }
+
+    override suspend fun setSearchDepth(depth: SearchDepth) {
+        context.viviSettingsDataStore.edit { it[KEY_SEARCH_DEPTH] = depth.name }
+    }
+
+    override suspend fun setKeylessMultiEngineSearch(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_KEYLESS_SEARCH] = enabled }
+    }
+
+    override suspend fun setAllowWebSearchOnOfflineModels(enabled: Boolean) {
+        context.viviSettingsDataStore.edit {
+            it[KEY_ALLOW_OFFLINE_WEB] = enabled
+            if (!enabled) it[KEY_OFFLINE_WEB_CHAT_TOGGLE] = false
+        }
+    }
+
+    override suspend fun setOfflineWebSearchToggleInChat(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_OFFLINE_WEB_CHAT_TOGGLE] = enabled }
+    }
+
+    override suspend fun setVoiceEngine(engine: VoiceEngine) {
+        context.viviSettingsDataStore.edit { it[KEY_VOICE_ENGINE] = engine.name }
+    }
+
+    override suspend fun setGroqApiKey(key: String) {
+        context.viviSettingsDataStore.edit { it[KEY_GROQ_KEY] = key.trim() }
+    }
+
+    override suspend fun setTtsRate(rate: Float) {
+        context.viviSettingsDataStore.edit { it[KEY_TTS_RATE] = rate.coerceIn(0.5f, 2.0f) }
+    }
+
+    override suspend fun setMemoryEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_MEMORY_ENABLED] = enabled }
+    }
+
+    override suspend fun setBiometricLockEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_BIOMETRIC_LOCK] = enabled }
+    }
+
+    override suspend fun setPersonalizationId(id: String) {
+        context.viviSettingsDataStore.edit { it[KEY_PERSONALIZATION] = id }
+    }
+
+    private companion object {
+        val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
+        val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
+        val KEY_GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+        val KEY_LANGUAGE = stringPreferencesKey("app_language")
+        val KEY_FIREBASE_FREE = booleanPreferencesKey("firebase_free_enabled")
+        val KEY_GEMINI_BYOK = booleanPreferencesKey("gemini_byok_enabled")
+        val KEY_GEMINI_BYOK_KEY = stringPreferencesKey("gemini_byok_key")
+        val KEY_GEMINI_BYOK_MODEL = stringPreferencesKey("gemini_byok_model")
+        val KEY_KILO_ENABLED = booleanPreferencesKey("kilo_enabled")
+        val KEY_CUSTOM_ENDPOINTS = stringPreferencesKey("custom_endpoints")
+        val KEY_ACTIVE_PROVIDER = stringPreferencesKey("active_provider")
+        val KEY_ACTIVE_MODEL = stringPreferencesKey("active_model")
+        val KEY_THINKING_LEVEL = stringPreferencesKey("thinking_level")
+        val KEY_SEARCH_DEPTH = stringPreferencesKey("search_depth")
+        val KEY_KEYLESS_SEARCH = booleanPreferencesKey("keyless_search")
+        val KEY_ALLOW_OFFLINE_WEB = booleanPreferencesKey("allow_offline_web")
+        val KEY_OFFLINE_WEB_CHAT_TOGGLE = booleanPreferencesKey("offline_web_chat_toggle")
+        val KEY_VOICE_ENGINE = stringPreferencesKey("voice_engine")
+        val KEY_GROQ_KEY = stringPreferencesKey("groq_key")
+        val KEY_TTS_RATE = floatPreferencesKey("tts_rate")
+        val KEY_MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
+        val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
+        val KEY_PERSONALIZATION = stringPreferencesKey("personalization_id")
+    }
+}

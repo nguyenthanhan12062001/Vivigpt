@@ -1,0 +1,92 @@
+package com.nexo.vivigpt.core.data
+
+import com.nexo.vivigpt.core.model.AiProviderKind
+import com.nexo.vivigpt.core.model.AppLanguage
+import com.nexo.vivigpt.core.model.AppSettingsState
+import com.nexo.vivigpt.core.model.ChatMessage
+import com.nexo.vivigpt.core.model.ChatSessionSummary
+import com.nexo.vivigpt.core.model.CustomOpenAiEndpoint
+import com.nexo.vivigpt.core.model.LocalEngineSettings
+import com.nexo.vivigpt.core.model.LocalModelSpec
+import com.nexo.vivigpt.core.model.MemoryCategory
+import com.nexo.vivigpt.core.model.MemoryEntry
+import com.nexo.vivigpt.core.model.ProviderUsageMetric
+import com.nexo.vivigpt.core.model.SavedAnswer
+import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.ThemeMode
+import com.nexo.vivigpt.core.model.ThinkingLevelOption
+import com.nexo.vivigpt.core.model.VoiceEngine
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+
+interface SettingsRepository {
+    val settings: Flow<AppSettingsState>
+
+    suspend fun setThemeMode(mode: ThemeMode)
+    suspend fun setDynamicColor(enabled: Boolean)
+    suspend fun setGlassEnabled(enabled: Boolean)
+    suspend fun setAppLanguage(language: AppLanguage)
+    suspend fun setFirebaseFreeEnabled(enabled: Boolean)
+    suspend fun setGeminiByokEnabled(enabled: Boolean)
+    suspend fun setGeminiByokKey(key: String)
+    suspend fun setGeminiByokModelId(modelId: String)
+    suspend fun setKiloGatewayEnabled(enabled: Boolean)
+    suspend fun addCustomEndpoint(endpoint: CustomOpenAiEndpoint)
+    suspend fun removeCustomEndpoint(id: String)
+    suspend fun setActiveModel(provider: AiProviderKind, modelId: String)
+    suspend fun setThinkingLevel(level: ThinkingLevelOption)
+    suspend fun setSearchDepth(depth: SearchDepth)
+    suspend fun setKeylessMultiEngineSearch(enabled: Boolean)
+    suspend fun setAllowWebSearchOnOfflineModels(enabled: Boolean)
+    suspend fun setOfflineWebSearchToggleInChat(enabled: Boolean)
+    suspend fun setVoiceEngine(engine: VoiceEngine)
+    suspend fun setGroqApiKey(key: String)
+    suspend fun setTtsRate(rate: Float)
+    suspend fun setMemoryEnabled(enabled: Boolean)
+    suspend fun setBiometricLockEnabled(enabled: Boolean)
+    suspend fun setPersonalizationId(id: String)
+}
+
+interface ChatRepository {
+    val sessions: StateFlow<List<ChatSessionSummary>>
+    val savedAnswers: StateFlow<List<SavedAnswer>>
+
+    fun observeMessages(sessionId: String): Flow<List<ChatMessage>>
+    suspend fun createSession(title: String, provider: AiProviderKind): String
+    suspend fun saveMessage(sessionId: String, message: ChatMessage)
+    suspend fun updateMessage(sessionId: String, message: ChatMessage)
+    suspend fun setSessionGenerating(sessionId: String, generating: Boolean)
+    suspend fun togglePinSession(sessionId: String)
+    suspend fun archiveSession(sessionId: String)
+    suspend fun deleteSession(sessionId: String)
+    suspend fun toggleSaveAnswer(sessionId: String, message: ChatMessage)
+    suspend fun searchMessages(query: String): List<ChatSessionSummary>
+}
+
+interface MemoryRepository {
+    val memories: StateFlow<List<MemoryEntry>>
+    suspend fun addMemory(content: String, category: MemoryCategory = MemoryCategory.FACT)
+    suspend fun togglePin(id: String)
+    suspend fun deleteMemory(id: String)
+}
+
+interface UsageRepository {
+    val metrics: StateFlow<List<ProviderUsageMetric>>
+    suspend fun recordUsage(
+        provider: AiProviderKind,
+        modelId: String,
+        inputTokens: Long,
+        outputTokens: Long,
+        cachedTokens: Long = 0L,
+    )
+}
+
+interface LocalModelRepository {
+    val models: StateFlow<List<LocalModelSpec>>
+    val engineSettings: StateFlow<LocalEngineSettings>
+
+    suspend fun importGgufModel(name: String, filePath: String, sizeBytes: Long)
+    suspend fun requestDownloadToggle(modelId: String)
+    suspend fun removeModel(modelId: String)
+    suspend fun updateEngineSettings(settings: LocalEngineSettings)
+}

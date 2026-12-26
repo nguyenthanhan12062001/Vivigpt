@@ -1,0 +1,258 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="brand_name">ViviGpt</string>
+    <string name="brand_tagline">Versatile AI assistant — Online &amp; Offline</string>
+
+    <!-- Navigation & Drawer -->
+    <string name="nav_open_drawer">Open navigation drawer</string>
+    <string name="nav_close_drawer">Close navigation drawer</string>
+    <string name="nav_back">Back</string>
+    <string name="nav_search_fts">Search messages (FTS4)…</string>
+    <string name="nav_filter_search">Filter search</string>
+    <string name="nav_new_chat">New Chat</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_memory">Memory</string>
+    <string name="nav_offline_models">Offline Models</string>
+    <string name="nav_stats">Stats</string>
+    <string name="nav_pinned">Pinned</string>
+    <string name="nav_recent">Recent</string>
+    <string name="nav_providers">AI Providers</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_no_chats_match">No conversations match your search</string>
+    <string name="nav_generating_status">Responding…</string>
+
+    <!-- Chat Header & Actions -->
+    <string name="chat_switch_model">Switch AI model</string>
+    <string name="chat_more_options">More options</string>
+    <string name="chat_thinking_level">Thinking level</string>
+    <string name="chat_thinking_off">Off</string>
+    <string name="chat_thinking_minimal">Minimal</string>
+    <string name="chat_thinking_low">Low</string>
+    <string name="chat_thinking_medium">Medium</string>
+    <string name="chat_thinking_high">High</string>
+    <string name="chat_search_depth">Web search depth</string>
+    <string name="chat_search_depth_off">Off</string>
+    <string name="chat_search_depth_off_desc">Search disabled · links can still be read</string>
+    <string name="chat_search_depth_instant">Instant</string>
+    <string name="chat_search_depth_instant_desc">Up to 5 web sources</string>
+    <string name="chat_search_depth_auto">Auto</string>
+    <string name="chat_search_depth_auto_desc">Assistant decides automatically</string>
+    <string name="chat_search_depth_deep">Deep Search</string>
+    <string name="chat_search_depth_deep_desc">Up to 20 web sources</string>
+    <string name="chat_search_depth_research">Deep Research</string>
+    <string name="chat_search_depth_research_desc">Up to 50 web sources</string>
+    <string name="chat_search_depth_max">Max Research</string>
+    <string name="chat_search_depth_max_desc">Up to 100 web sources</string>
+    <string name="chat_pin_conversation">Pin conversation</string>
+    <string name="chat_unpin_conversation">Unpin conversation</string>
+    <string name="chat_archive_conversation">Archive conversation</string>
+    <string name="chat_delete_conversation">Delete conversation</string>
+    <string name="chat_find_in_chat">Find in chat</string>
+    <string name="chat_clear_chat">Clear conversation</string>
+    <string name="chat_side_question_menu">Side question (/btw)</string>
+
+    <!-- Chat Empty State & Starters -->
+    <string name="chat_personalize">Personalization</string>
+    <string name="chat_personalize_default">Balanced Assistant</string>
+    <string name="chat_personalize_concise">Concise &amp; Direct</string>
+    <string name="chat_personalize_tutor">Patient Tutor</string>
+    <string name="chat_personalize_coder">Technical Architect</string>
+    <string name="chat_starter_explain">Explain</string>
+    <string name="chat_starter_explain_prompt">Explain this clearly with examples: </string>
+    <string name="chat_starter_ideas">Ideas</string>
+    <string name="chat_starter_ideas_prompt">Brainstorm creative, practical ideas for: </string>
+    <string name="chat_starter_draft">Draft</string>
+    <string name="chat_starter_draft_prompt">Draft a clear, well-structured message about: </string>
+    <string name="chat_starter_deep_analyze">Deep Analysis</string>
+    <string name="chat_starter_deep_analyze_prompt">Compare trade-offs and analyze deeply: </string>
+
+    <!-- Composer & Voice -->
+    <string name="composer_hint">Ask ViviGpt…</string>
+    <string name="composer_listening">Listening…</string>
+    <string name="composer_add_attachment">Attach or slash commands</string>
+    <string name="composer_attach_image">Attach image</string>
+    <string name="composer_attach_file">Attach document</string>
+    <string name="composer_slash_btw">Side question (/btw)</string>
+    <string name="composer_improve_prompt">Improve prompt</string>
+    <string name="composer_voice_input">Voice input</string>
+    <string name="composer_stop_voice">Stop listening</string>
+    <string name="composer_send">Send message</string>
+    <string name="composer_stop_generation">Stop response</string>
+    <string name="composer_offline_web_search">Offline Web Search</string>
+    <string name="composer_on">ON</string>
+    <string name="composer_off">OFF</string>
+    <string name="composer_mic_permission_denied">Microphone permission is needed for voice input.</string>
+    <string name="composer_speech_unavailable">Speech recognition is not available on this device.</string>
+
+    <!-- Chat Messages & Actions -->
+    <string name="msg_reasoning_summary">Read %1$d sources · Thought %2$s</string>
+    <string name="msg_reasoning_only">Thought for %1$s</string>
+    <string name="msg_thinking_live">Thinking…</string>
+    <string name="msg_citations_title">Sources</string>
+    <string name="msg_copy">Copy message</string>
+    <string name="msg_copied">Copied to clipboard</string>
+    <string name="msg_read_aloud">Read aloud</string>
+    <string name="msg_stop_reading">Stop reading</string>
+    <string name="msg_save_answer">Save answer</string>
+    <string name="msg_saved_toast">Answer saved</string>
+    <string name="msg_regenerate">Regenerate</string>
+    <string name="msg_version_counter">%1$d/%2$d</string>
+    <string name="msg_quote_reply">Quote reply</string>
+    <string name="msg_open_source">Open source link</string>
+
+    <!-- Side Question (/btw) & Saved Answers -->
+    <string name="btw_title">Side Question (/btw)</string>
+    <string name="btw_subtitle">Ask a quick aside without cluttering the main thread.</string>
+    <string name="btw_input_hint">Ask a side question…</string>
+    <string name="btw_ask">Ask</string>
+    <string name="saved_answers_title">Saved Answers</string>
+    <string name="saved_answers_empty">No saved answers yet. Tap the bookmark icon below any reply to save it here.</string>
+
+    <!-- Prompt Improvement -->
+    <string name="improve_title">Improved Prompt</string>
+    <string name="improve_apply">Use improved prompt</string>
+    <string name="improve_cancel">Keep original</string>
+
+    <!-- Model Picker Bottom Sheet -->
+    <string name="model_picker_title">Choose AI Model</string>
+    <string name="model_picker_close">Close model picker</string>
+    <string name="model_gemini_free_title">Gemini Free (No Key)</string>
+    <string name="model_gemini_free_badge">Free</string>
+    <string name="model_gemini_byok_title">Gemini BYOK (Personal Key)</string>
+    <string name="model_gemini_byok_sub">Use your own Google AI Studio key</string>
+    <string name="model_gemini_byok_ready">Key ready</string>
+    <string name="model_gemini_byok_missing">No key</string>
+    <string name="model_kilo_title">Kilo Gateway (No Key)</string>
+    <string name="model_kilo_badge">Free</string>
+    <string name="model_offline_title">Offline Engine (llama.cpp GGUF)</string>
+    <string name="model_manage_local">Manage offline models</string>
+    <string name="model_firebase_disabled_badge">Disabled</string>
+
+    <!-- Local GGUF Models Screen -->
+    <string name="local_models_title">Local GGUF Models</string>
+    <string name="local_device_ram">Device Memory (RAM)</string>
+    <string name="local_internal_storage">Internal Storage</string>
+    <string name="local_hf_search_hint">Search models on HuggingFace…</string>
+    <string name="local_import_gguf">+ Import .gguf</string>
+    <string name="local_status_ready">Downloaded</string>
+    <string name="local_status_downloading">Downloading… %1$.1f MB/s</string>
+    <string name="local_status_paused">Paused</string>
+    <string name="local_status_queued">Waiting to download…</string>
+    <string name="local_model_settings">Model Parameters</string>
+    <string name="local_model_settings_sub">Context window, token limit, CPU threads, GPU…</string>
+    <string name="local_context_length">Context length: %1$d</string>
+    <string name="local_cpu_threads">CPU threads: %1$d</string>
+    <string name="local_max_tokens">Max output tokens: %1$d</string>
+    <string name="local_prefer_vulkan">Prefer Vulkan GPU acceleration</string>
+    <string name="local_phase2_notice">Native llama.cpp inference &amp; HuggingFace background downloads activate in the runtime engine phase; imported .gguf paths are saved locally now.</string>
+    <string name="local_imported_toast">Imported GGUF file: %1$s</string>
+
+    <!-- Settings Home & Subpages -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_subtitle">Customize AI providers, appearance, language, and memory</string>
+    <string name="settings_search_hint">Search settings…</string>
+    <string name="settings_item_providers">AI Providers &amp; API Keys</string>
+    <string name="settings_item_providers_sub">Gemini Free, Gemini BYOK, Kilo Free, OpenAI/Anthropic</string>
+    <string name="settings_item_web_voice">Web Search &amp; Voice</string>
+    <string name="settings_item_web_voice_sub">Search depth, Offline Web Search, STT &amp; TTS speed</string>
+    <string name="settings_item_appearance">Appearance &amp; Language</string>
+    <string name="settings_item_appearance_sub">Light/Dark Neo-Glass, Dynamic Color, English / Tiếng Việt</string>
+    <string name="settings_item_memory">Universal Memory</string>
+    <string name="settings_item_memory_sub">%1$d saved notes across conversations</string>
+    <string name="settings_item_stats">Usage &amp; Token Stats</string>
+    <string name="settings_item_stats_sub">Token consumption, cache hits, requests by provider</string>
+    <string name="settings_item_local_models">Offline GGUF Models</string>
+    <string name="settings_item_local_models_sub">On-device llama.cpp models &amp; storage</string>
+    <string name="settings_biometric_lock">Biometric App Lock</string>
+    <string name="settings_biometric_lock_sub">Require device authentication on launch</string>
+
+    <!-- Providers & BYOK Subpage -->
+    <string name="providers_title">Providers &amp; API Keys</string>
+    <string name="providers_subtitle">Configure AI pathways and manage your personal keys</string>
+    <string name="providers_gemini_free_title">1. Gemini Free (Firebase)</string>
+    <string name="providers_gemini_free_desc">Use Gemini at no key setup via Firebase AI Logic (App Check protected)</string>
+    <string name="providers_gemini_byok_title">2. Gemini BYOK (Personal Key)</string>
+    <string name="providers_gemini_byok_desc">Use your own Google AI Studio key for personal quota</string>
+    <string name="providers_your_api_key">Your API Key</string>
+    <string name="providers_api_key_hint">Enter API Key…</string>
+    <string name="providers_paste_verify">Paste Key &amp; Verify</string>
+    <string name="providers_select_model">Select Model</string>
+    <string name="providers_kilo_title">3. Kilo AI Gateway (kilo-auto/free)</string>
+    <string name="providers_kilo_desc">Use Kilo AI Gateway free routing with zero key setup</string>
+    <string name="providers_add_custom">+ Add OpenAI / Anthropic Key</string>
+    <string name="providers_key_saved">API key saved</string>
+    <string name="providers_key_valid">Connection verified successfully</string>
+    <string name="providers_key_invalid">Verification failed: %1$s</string>
+    <string name="providers_custom_dialog_title">Add Custom Endpoint</string>
+    <string name="providers_custom_name">Display name</string>
+    <string name="providers_custom_url">Base URL (e.g. https://api.openai.com/v1)</string>
+    <string name="providers_custom_model">Model ID</string>
+    <string name="providers_custom_save">Save endpoint</string>
+    <string name="providers_custom_cancel">Cancel</string>
+
+    <!-- Web Search & Voice Subpage -->
+    <string name="web_voice_title">Web Search &amp; Voice</string>
+    <string name="web_voice_subtitle">Configure web grounding and speech controls for ViviGpt</string>
+    <string name="web_search_card_title">Web Search</string>
+    <string name="web_search_card_sub">Search up-to-date information from the Internet</string>
+    <string name="web_keyless_title">Keyless Multi-Engine</string>
+    <string name="web_keyless_sub">Automatically search multiple engines without API keys</string>
+    <string name="web_offline_allow_title">Allow Web Search on Offline Models</string>
+    <string name="web_offline_allow_sub">Permit web grounding even while chatting with local GGUF models.</string>
+    <string name="voice_card_title">Voice &amp; TTS</string>
+    <string name="voice_stt_title">Speech-to-Text</string>
+    <string name="voice_stt_sub">Recognize speech and transcribe into text</string>
+    <string name="voice_stt_google">Android STT</string>
+    <string name="voice_stt_groq">Groq Whisper</string>
+    <string name="voice_tts_title">Read Answers Aloud (TTS)</string>
+    <string name="voice_tts_sub">Adjust speech playback speed</string>
+    <string name="voice_tts_info">Supports multilingual natural voices across Vietnamese and English.</string>
+    <string name="voice_tts_test">Test Voice</string>
+    <string name="voice_tts_sample_text">Hello, I am ViviGpt, ready to assist you online and offline.</string>
+
+    <!-- Appearance & Language Subpage -->
+    <string name="appearance_title">Appearance &amp; Language</string>
+    <string name="appearance_theme_section">Color Theme</string>
+    <string name="appearance_theme_system">Follow System</string>
+    <string name="appearance_theme_light">Light Neo-Glass</string>
+    <string name="appearance_theme_dark">Dark Neo-Glass</string>
+    <string name="appearance_theme_amoled">AMOLED Pure Black</string>
+    <string name="appearance_dynamic_color">Material You Dynamic Color</string>
+    <string name="appearance_dynamic_color_sub">Adapt accents to wallpaper colors (Android 12+)</string>
+    <string name="appearance_glass">Neo-Glass Translucent Surfaces</string>
+    <string name="appearance_glass_sub">Frosted translucent panels with crisp 1dp glass borders</string>
+    <string name="appearance_language_section">App Language</string>
+    <string name="appearance_language_system">System Default</string>
+    <string name="appearance_language_vi">Tiếng Việt</string>
+    <string name="appearance_language_en">English</string>
+
+    <!-- Memory Screen -->
+    <string name="memory_title">Universal Memory</string>
+    <string name="memory_enable_title">Remember preferences &amp; context</string>
+    <string name="memory_enable_sub">Share saved facts across conversations automatically</string>
+    <string name="memory_add_hint">Add a fact or preference for ViviGpt to remember…</string>
+    <string name="memory_add_button">Add</string>
+    <string name="memory_empty">No memories stored yet.</string>
+    <string name="memory_delete">Delete memory</string>
+    <string name="memory_pin">Pin memory</string>
+
+    <!-- Stats Screen -->
+    <string name="stats_title">Usage &amp; Statistics</string>
+    <string name="stats_range_today">Today</string>
+    <string name="stats_range_week">Week</string>
+    <string name="stats_range_month">Month</string>
+    <string name="stats_range_all">All Time</string>
+    <string name="stats_total_tokens">Total Tokens</string>
+    <string name="stats_requests_count">%1$d requests recorded</string>
+    <string name="stats_input_tokens">Input Tokens</string>
+    <string name="stats_output_tokens">Output Tokens</string>
+    <string name="stats_cache_hit">Cache Reads</string>
+    <string name="stats_by_provider">By AI Model</string>
+    <string name="stats_empty">Send a message to start tracking token usage locally.</string>
+
+    <!-- Error & Status -->
+    <string name="error_firebase_disabled">Gemini Free (Firebase) is disabled in build or settings. Switch to Gemini BYOK, Kilo Gateway, or Offline GGUF.</string>
+    <string name="error_missing_byok">Please enter your Gemini API key in Settings → AI Providers first.</string>
+    <string name="error_offline_engine_pending">Offline GGUF runtime (llama.cpp) is scheduled for Phase 2. Switch to an Online pathway or import a .gguf file in Offline Models.</string>
+    <string name="error_generation_timeout">Request timed out. Please try again or switch model.</string>
+</resources>

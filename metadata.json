@@ -1,0 +1,6 @@
+{
+  "name": "ViviGpt",
+  "description": "Bilingual AI chatbot with Gemini Free, BYOK, Kilo AI Gateway, Web Search, and Offline GGUF support",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
