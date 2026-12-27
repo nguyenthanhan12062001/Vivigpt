@@ -24,6 +24,7 @@ import java.util.Locale
 object KiloCatalogUrls {
     const val KILO_MODELS_URL = "https://api.kilo.ai/api/gateway/models"
     const val KILO_CHAT_URL = "https://api.kilo.ai/api/gateway/chat/completions"
+    const val KILO_CHAT_ALT_URL = "https://ai-gateway.kilo.ai/api/v1/chat/completions"
     const val POLLINATIONS_CHAT_URL = "https://text.pollinations.ai/openai/chat/completions"
     const val MODELS_DEV_URL = "https://models.dev/api.json"
 }
@@ -172,7 +173,7 @@ internal class KiloAndModelsDevCatalogClient(
             val req = Request.Builder()
                 .url(KiloCatalogUrls.KILO_MODELS_URL)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ViviGpt-Android/1.0")
+                .header("User-Agent", "ViviGPT-Android/1.0")
                 .get()
                 .build()
             okHttp.newCall(req).execute().use { res ->
@@ -188,7 +189,7 @@ internal class KiloAndModelsDevCatalogClient(
             val req = Request.Builder()
                 .url(KiloCatalogUrls.MODELS_DEV_URL)
                 .header("Accept", "application/json")
-                .header("User-Agent", "ViviGpt-Android/1.0")
+                .header("User-Agent", "ViviGPT-Android/1.0")
                 .get()
                 .build()
             okHttp.newCall(req).execute().use { res ->

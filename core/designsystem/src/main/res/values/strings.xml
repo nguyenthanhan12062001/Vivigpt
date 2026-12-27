@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="brand_name">ViviGpt</string>
+    <string name="brand_name">ViviGPT</string>
     <string name="brand_tagline">Versatile AI assistant — Online &amp; Offline</string>
 
     <!-- Navigation & Drawer -->
@@ -67,7 +67,7 @@
     <string name="chat_starter_deep_analyze_prompt">Compare trade-offs and analyze deeply: </string>
 
     <!-- Composer & Voice -->
-    <string name="composer_hint">Ask ViviGpt…</string>
+    <string name="composer_hint">Ask ViviGPT…</string>
     <string name="composer_listening">Listening…</string>
     <string name="composer_add_attachment">Attach or slash commands</string>
     <string name="composer_attach_image">Attach image</string>
@@ -128,7 +128,7 @@
     <string name="tips_hide_session">Hide tips</string>
     <string name="tip_btw">Need a quick clarification mid-thread? Type /btw or tap + to ask without cluttering chat.</string>
     <string name="tip_search_depth">Tap the globe icon in the top bar to switch Search Depth between Instant, Deep Search, and Max Research.</string>
-    <string name="tip_memory">Enable Universal Memory in Settings so ViviGpt automatically remembers your preferences across conversations.</string>
+    <string name="tip_memory">Enable Universal Memory in Settings so ViviGPT automatically remembers your preferences across conversations.</string>
     <string name="tip_versions">Regenerated answers keep every draft — use the &lt; 1/2 &gt; pager below any reply to compare them.</string>
     <string name="tip_improve_prompt">Tap the sparkle icon inside the message bar to polish your draft before sending.</string>
     <string name="tip_voice_tts">Use the microphone for hands-free voice input or the speaker button under any answer to listen aloud.</string>
@@ -232,7 +232,7 @@
 
     <!-- Web Search & Voice Subpage -->
     <string name="web_voice_title">Web Search &amp; Voice</string>
-    <string name="web_voice_subtitle">Configure web grounding and speech controls for ViviGpt</string>
+    <string name="web_voice_subtitle">Configure web grounding and speech controls for ViviGPT</string>
     <string name="web_search_card_title">Web Search</string>
     <string name="web_search_card_sub">Search up-to-date information from the Internet</string>
     <string name="web_keyless_title">Keyless Multi-Engine</string>
@@ -248,7 +248,7 @@
     <string name="voice_tts_sub">Adjust speech playback speed</string>
     <string name="voice_tts_info">Supports multilingual natural voices across Vietnamese and English.</string>
     <string name="voice_tts_test">Test Voice</string>
-    <string name="voice_tts_sample_text">Hello, I am ViviGpt, ready to assist you online and offline.</string>
+    <string name="voice_tts_sample_text">Hello, I am ViviGPT, ready to assist you online and offline.</string>
 
     <!-- Appearance & Language Subpage -->
     <string name="appearance_title">Appearance &amp; Language</string>
@@ -270,7 +270,7 @@
     <string name="memory_title">Universal Memory</string>
     <string name="memory_enable_title">Remember preferences &amp; context</string>
     <string name="memory_enable_sub">Share saved facts across conversations automatically</string>
-    <string name="memory_add_hint">Add a fact or preference for ViviGpt to remember…</string>
+    <string name="memory_add_hint">Add a fact or preference for ViviGPT to remember…</string>
     <string name="memory_add_button">Add</string>
     <string name="memory_empty">No memories stored yet.</string>
     <string name="memory_delete">Delete memory</string>
@@ -365,7 +365,7 @@
     <string name="voice_groq_missing_key">Add your Groq API key in Settings → Web Search &amp; Voice first.</string>
     <string name="voice_groq_transcribing">Transcribing via Groq Whisper…</string>
     <string name="voice_groq_failed">Transcription failed: %1$s</string>
-    <string name="biometric_unlock_title">ViviGpt Locked</string>
+    <string name="biometric_unlock_title">ViviGPT Locked</string>
     <string name="biometric_unlock_subtitle">Authenticate to access your conversations</string>
     <string name="biometric_unlock_button">Unlock</string>
     <string name="share_to_chat_received">Shared content loaded into composer</string>
@@ -462,7 +462,7 @@
     <string name="slash_env_sub">Show active model, catalog &amp; environment summary</string>
     <string name="slash_doctor_sub">Run connectivity &amp; config health diagnostics</string>
     <string name="slash_agents_sub">Create or switch custom chat agent personas</string>
-    <string name="share_sheet_title">Share to ViviGpt</string>
+    <string name="share_sheet_title">Share to ViviGPT</string>
     <string name="share_sheet_new_chat">Start New Chat</string>
     <string name="share_sheet_append_session">Send to Active Session</string>
     <string name="share_sheet_summarize">Summarize</string>
@@ -488,7 +488,7 @@
     <string name="chat_show_error_details">Show details</string>
     <string name="chat_hide_error_details">Hide details</string>
     <string name="chat_quote_reply">Quote reply</string>
-    <string name="chat_image_saved">Image saved to Pictures/ViviGpt</string>
+    <string name="chat_image_saved">Image saved to Pictures/ViviGPT</string>
     <string name="chat_image_save_failed">Could not save image</string>
     <string name="chat_save_image">Save image</string>
     <string name="chat_share_image">Share image</string>
@@ -598,7 +598,7 @@
     <string name="storage_freed_toast">Freed %1$s (%2$d items)</string>
     <string name="storage_empty_scan">Scanning app storage…</string>
     <string name="reminders_add_title">New Reminder</string>
-    <string name="reminders_text_hint">What should ViviGpt remind you about?</string>
+    <string name="reminders_text_hint">What should ViviGPT remind you about?</string>
     <string name="reminders_in_minutes">In (minutes)</string>
     <string name="reminders_repeat_none">Once</string>
     <string name="reminders_repeat_daily">Daily</string>

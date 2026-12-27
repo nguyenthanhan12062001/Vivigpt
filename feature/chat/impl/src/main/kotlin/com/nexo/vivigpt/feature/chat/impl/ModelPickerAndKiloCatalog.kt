@@ -208,41 +208,55 @@ internal fun ModelPickerSheet(
                     .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (state.modelFilterTab == ModelFilterTab.ALL && needle.isEmpty()) {
-                    if (state.firebaseBuildEnabled) {
-                        item {
-                            val firebaseEnabled = state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled
-                            PathwayPickerRow(
-                                title = stringResource(R.string.model_gemini_free_title),
-                                subtitle = "gemini-4-hydrogen",
-                                badgeText = stringResource(
-                                    if (firebaseEnabled) R.string.model_gemini_free_badge else R.string.model_firebase_disabled_badge,
-                                ),
-                                badgeColor = if (firebaseEnabled) glass.success else scheme.error,
-                                selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
-                                icon = Icons.Outlined.AutoAwesome,
-                                iconTint = ViviCyan,
-                                testTag = "pathway_gemini_free",
-                                onClick = { onSelectModel(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen") },
-                            )
-                        }
-                    }
+                if (state.modelFilterTab == ModelFilterTab.ALL && needle.isEmpty() && state.firebaseBuildEnabled) {
                     item {
-                        val hasKey = state.settings.geminiByokKey.isNotBlank()
+                        val firebaseEnabled = state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled
                         PathwayPickerRow(
-                            title = stringResource(R.string.model_gemini_byok_title),
-                            subtitle = "${state.settings.geminiByokModelId} · ${
-                                stringResource(if (hasKey) R.string.model_gemini_byok_ready else R.string.model_gemini_byok_missing)
-                            }",
-                            badgeText = "BYOK",
-                            badgeColor = if (hasKey) glass.success else glass.warning,
-                            selected = state.settings.activeProvider == AiProviderKind.GEMINI_BYOK,
-                            icon = Icons.Outlined.Settings,
-                            iconTint = ViviViolet,
-                            testTag = "pathway_gemini_byok",
-                            onClick = { onSelectModel(AiProviderKind.GEMINI_BYOK, state.settings.geminiByokModelId) },
+                            title = stringResource(R.string.model_gemini_free_title),
+                            subtitle = "gemini-4-hydrogen",
+                            badgeText = stringResource(
+                                if (firebaseEnabled) R.string.model_gemini_free_badge else R.string.model_firebase_disabled_badge,
+                            ),
+                            badgeColor = if (firebaseEnabled) glass.success else scheme.error,
+                            selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
+                            icon = Icons.Outlined.AutoAwesome,
+                            iconTint = ViviCyan,
+                            testTag = "pathway_gemini_free",
+                            onClick = { onSelectModel(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen") },
                         )
                     }
+                }
+                val hasKey = state.settings.geminiByokKey.isNotBlank()
+                val byokModels = com.nexo.vivigpt.core.model.DefaultModelCatalog.geminiByokModels.filter { option ->
+                    val key = "${AiProviderKind.GEMINI_BYOK.name}::${option.id}"
+                    val matchesTab = when (state.modelFilterTab) {
+                        ModelFilterTab.ALL -> true
+                        ModelFilterTab.STARRED -> key in prefs.starredIds
+                        ModelFilterTab.RECENT -> key in prefs.recentIds
+                        ModelFilterTab.THINKING -> option.supportsThinking
+                    }
+                    val matchesQuery = needle.isEmpty() ||
+                        option.displayName.lowercase().contains(needle) ||
+                        option.id.lowercase().contains(needle)
+                    matchesTab && matchesQuery
+                }
+                items(byokModels, key = { "byok_${it.id}" }) { option ->
+                    val isSelected = state.settings.activeProvider == AiProviderKind.GEMINI_BYOK &&
+                        (state.settings.activeModelId == option.id ||
+                            (state.settings.activeModelId.isBlank() && state.settings.geminiByokModelId == option.id))
+                    PathwayPickerRow(
+                        title = "${option.displayName} (${stringResource(R.string.model_gemini_byok_title)})",
+                        subtitle = "${option.id} · ${
+                            stringResource(if (hasKey) R.string.model_gemini_byok_ready else R.string.model_gemini_byok_missing)
+                        }",
+                        badgeText = "BYOK",
+                        badgeColor = if (hasKey) glass.success else glass.warning,
+                        selected = isSelected,
+                        icon = Icons.Outlined.Settings,
+                        iconTint = ViviViolet,
+                        testTag = "pathway_gemini_byok_${option.id}",
+                        onClick = { onSelectModel(AiProviderKind.GEMINI_BYOK, option.id) },
+                    )
                 }
 
                 if (state.settings.kiloGatewayEnabled) {

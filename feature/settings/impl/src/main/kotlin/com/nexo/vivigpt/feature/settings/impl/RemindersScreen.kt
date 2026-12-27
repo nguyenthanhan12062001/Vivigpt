@@ -268,7 +268,7 @@ fun RemindersScreen(
                                             context,
                                             cal.get(Calendar.HOUR_OF_DAY),
                                             cal.get(Calendar.MINUTE),
-                                            "ViviGpt",
+                                            "ViviGPT",
                                         )
                                         if (!ok) clockNotice = clockUnavailableMsg
                                     },
@@ -279,7 +279,7 @@ fun RemindersScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        if (!ViviClockIntents.setTimer(context, 300, "ViviGpt Timer")) {
+                                        if (!ViviClockIntents.setTimer(context, 300, "ViviGPT Timer")) {
                                             clockNotice = clockUnavailableMsg
                                         }
                                     },
@@ -290,7 +290,7 @@ fun RemindersScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        if (!ViviClockIntents.setTimer(context, 1500, "ViviGpt Focus")) {
+                                        if (!ViviClockIntents.setTimer(context, 1500, "ViviGPT Focus")) {
                                             clockNotice = clockUnavailableMsg
                                         }
                                     },

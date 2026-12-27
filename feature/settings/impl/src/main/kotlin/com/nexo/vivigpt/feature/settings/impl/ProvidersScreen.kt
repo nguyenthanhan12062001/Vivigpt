@@ -105,7 +105,12 @@ fun ProvidersScreen(
 
     var byokExpanded by remember { mutableStateOf(true) }
     var byokKeyVisible by remember { mutableStateOf(false) }
-    var keyDraft by remember(settings.geminiByokKey) { mutableStateOf(settings.geminiByokKey) }
+    var keyDraft by remember { mutableStateOf(settings.geminiByokKey) }
+    androidx.compose.runtime.LaunchedEffect(settings.geminiByokKey) {
+        if (keyDraft.isEmpty() && settings.geminiByokKey.isNotEmpty()) {
+            keyDraft = settings.geminiByokKey
+        }
+    }
     var customDialogOpen by remember { mutableStateOf(false) }
     var fallbackPendingRemoveIdx by remember { mutableStateOf<Int?>(null) }
     var confirmClearFallbacks by remember { mutableStateOf(false) }
@@ -246,7 +251,10 @@ fun ProvidersScreen(
                                         )
                                         OutlinedTextField(
                                             value = keyDraft,
-                                            onValueChange = { keyDraft = it },
+                                            onValueChange = { next ->
+                                                keyDraft = next
+                                                viewModel.onEvent(SettingsUiEvent.SaveGeminiByokKey(next))
+                                            },
                                             placeholder = { Text(stringResource(R.string.providers_api_key_hint)) },
                                             leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
                                             trailingIcon = {

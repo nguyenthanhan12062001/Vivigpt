@@ -22,7 +22,20 @@ class ChatGenerationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        val action = intent?.action
+        val startedAsFgs = intent?.getBooleanExtra(EXTRA_STARTED_AS_FGS, false) == true
+        if (action == ACTION_STOP) {
+            if (startedAsFgs) {
+                ensureNotificationChannel()
+                runCatching {
+                    val notification = buildNotification("")
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                    } else {
+                        startForeground(NOTIFICATION_ID, notification)
+                    }
+                }
+            }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
@@ -30,7 +43,7 @@ class ChatGenerationService : Service() {
         val modelLabel = intent?.getStringExtra(EXTRA_MODEL_LABEL).orEmpty()
         ensureNotificationChannel()
         val notification = buildNotification(modelLabel)
-        runCatching {
+        val started = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     NOTIFICATION_ID,
@@ -40,6 +53,9 @@ class ChatGenerationService : Service() {
             } else {
                 startForeground(NOTIFICATION_ID, notification)
             }
+        }.isSuccess
+        if (!started) {
+            stopSelf()
         }
         return START_NOT_STICKY
     }
@@ -82,25 +98,34 @@ class ChatGenerationService : Service() {
         private const val ACTION_START = "com.nexo.vivigpt.action.START_KEEPALIVE"
         private const val ACTION_STOP = "com.nexo.vivigpt.action.STOP_KEEPALIVE"
         private const val EXTRA_MODEL_LABEL = "extra_model_label"
+        private const val EXTRA_STARTED_AS_FGS = "extra_started_as_fgs"
 
         fun start(context: Context?, modelLabel: String) {
             if (context == null) return
-            val intent = Intent(context, ChatGenerationService::class.java).apply {
+            val appCtx = context.applicationContext ?: context
+            val intent = Intent(appCtx, ChatGenerationService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_MODEL_LABEL, modelLabel)
             }
-            runCatching {
-                ContextCompat.startForegroundService(context, intent)
+            val startedNormal = runCatching {
+                appCtx.startService(intent)
+            }.isSuccess
+            if (!startedNormal) {
+                runCatching {
+                    intent.putExtra(EXTRA_STARTED_AS_FGS, true)
+                    ContextCompat.startForegroundService(appCtx, intent)
+                }
             }
         }
 
         fun stop(context: Context?) {
             if (context == null) return
-            val intent = Intent(context, ChatGenerationService::class.java).apply {
+            val appCtx = context.applicationContext ?: context
+            val intent = Intent(appCtx, ChatGenerationService::class.java).apply {
                 action = ACTION_STOP
             }
             runCatching {
-                context.stopService(intent)
+                appCtx.stopService(intent)
             }
         }
     }

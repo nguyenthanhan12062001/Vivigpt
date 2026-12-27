@@ -134,6 +134,34 @@ private fun RenderRichNode(
         RichNode.Divider -> HorizontalDivider(color = inkColor.copy(alpha = 0.1f))
 
         // Text
+        is RichNode.Heading -> {
+            val style = when (node.level) {
+                1 -> MaterialTheme.typography.titleLarge
+                2 -> MaterialTheme.typography.titleMedium
+                else -> MaterialTheme.typography.titleSmall
+            }
+            Text(
+                text = node.text,
+                style = style.copy(fontWeight = FontWeight.Bold),
+                color = inkColor,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        is RichNode.RichText -> {
+            val resolvedInk = if (node.tone.equals("neutral", ignoreCase = true)) {
+                inkColor
+            } else {
+                toneColor(node.tone, inkColor)
+            }
+            MarkdownResponseBody(
+                markdown = node.text,
+                textColor = resolvedInk,
+                headerTint = headerTint,
+                onOpenUrl = callbacks.onOpenUrl,
+                onOpenCitation = callbacks.onOpenCitation,
+                onCopyCode = callbacks.onCopyText,
+            )
+        }
         is RichNode.Badge -> RichBadgeNode(node, inkColor)
         is RichNode.Caption -> RichCaptionNode(node, inkColor)
         is RichNode.Math -> ArtifactPreviewCard(

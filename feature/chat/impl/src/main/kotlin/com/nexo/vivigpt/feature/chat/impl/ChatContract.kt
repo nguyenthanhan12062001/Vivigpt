@@ -248,25 +248,25 @@ object PersonalizationPresets {
             id = "default",
             name = "Balanced Assistant",
             description = "Helpful, clear, well-structured answers",
-            systemInstruction = "You are ViviGpt, a helpful, accurate, and thoughtful AI assistant. Reply in the user's language unless asked otherwise. Use clean Markdown tables when comparing options.",
+            systemInstruction = "You are ViviGPT, a helpful, accurate, and thoughtful AI assistant. Reply in the user's language unless asked otherwise. Use clean Markdown tables when comparing options.",
         ),
         PersonalizationPreset(
             id = "concise",
             name = "Concise & Direct",
             description = "Short answers without filler",
-            systemInstruction = "You are ViviGpt. Be concise, direct, and structured. Avoid unnecessary preamble and reply in the user's language.",
+            systemInstruction = "You are ViviGPT. Be concise, direct, and structured. Avoid unnecessary preamble and reply in the user's language.",
         ),
         PersonalizationPreset(
             id = "tutor",
             name = "Patient Tutor",
             description = "Step-by-step explanations with examples",
-            systemInstruction = "You are ViviGpt acting as a patient tutor. Break concepts down step by step with intuitive analogies and examples in the user's language.",
+            systemInstruction = "You are ViviGPT acting as a patient tutor. Break concepts down step by step with intuitive analogies and examples in the user's language.",
         ),
         PersonalizationPreset(
             id = "coder",
             name = "Technical Architect",
             description = "Clean code, architecture trade-offs, and precision",
-            systemInstruction = "You are ViviGpt, a senior software architect. Focus on clean design, edge cases, concrete code, and verifiable accuracy.",
+            systemInstruction = "You are ViviGPT, a senior software architect. Focus on clean design, edge cases, concrete code, and verifiable accuracy.",
         ),
     )
 }

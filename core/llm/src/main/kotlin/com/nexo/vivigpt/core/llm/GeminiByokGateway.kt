@@ -94,11 +94,32 @@ internal class GeminiByokGateway(
             )
         }
 
-        val budget = ThinkingSpecs.geminiThinkingBudget(modelId, thinkingLevel)
-        val useLevelApi = ThinkingSpecs.usesGeminiThinkingLevelApi(modelId)
-        val payload = buildJsonObject {
-            put("contents", contents)
-            if (systemInstruction.isNotBlank()) {
+        val cleanModelId = modelId.trim().removePrefix("models/").ifBlank { "gemini-4-hydrogen" }
+        val budget = ThinkingSpecs.geminiThinkingBudget(cleanModelId, thinkingLevel)
+        val useLevelApi = ThinkingSpecs.usesGeminiThinkingLevelApi(cleanModelId)
+
+        fun buildPayloadJson(includeThinkingConfig: Boolean, includeSystemInstruction: Boolean): String = buildJsonObject {
+            val effectiveContents = if (!includeSystemInstruction && systemInstruction.isNotBlank()) {
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("role", "user")
+                            put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
+                        },
+                    )
+                    add(
+                        buildJsonObject {
+                            put("role", "model")
+                            put("parts", buildJsonArray { add(buildJsonObject { put("text", "Understood.") }) })
+                        },
+                    )
+                    contents.forEach { add(it) }
+                }
+            } else {
+                contents
+            }
+            put("contents", effectiveContents)
+            if (includeSystemInstruction && systemInstruction.isNotBlank()) {
                 put(
                     "systemInstruction",
                     buildJsonObject {
@@ -106,32 +127,38 @@ internal class GeminiByokGateway(
                     },
                 )
             }
-            putJsonObject("generationConfig") {
-                putJsonObject("thinkingConfig") {
-                    if (useLevelApi) {
-                        val levelStr = ThinkingSpecs.geminiApiThinkingLevelString(modelId, thinkingLevel)
-                        put("thinkingLevel", levelStr)
-                        if (levelStr != "MINIMAL") {
-                            put("includeThoughts", true)
-                        }
-                    } else {
-                        put("thinkingBudget", budget)
-                        if (budget > 0) {
-                            put("includeThoughts", true)
+            if (includeThinkingConfig) {
+                putJsonObject("generationConfig") {
+                    putJsonObject("thinkingConfig") {
+                        if (useLevelApi) {
+                            val levelStr = ThinkingSpecs.geminiApiThinkingLevelString(cleanModelId, thinkingLevel)
+                            put("thinkingLevel", levelStr)
+                            if (levelStr != "MINIMAL") {
+                                put("includeThoughts", true)
+                            }
+                        } else {
+                            put("thinkingBudget", budget)
+                            if (budget > 0) {
+                                put("includeThoughts", true)
+                            }
                         }
                     }
                 }
             }
-        }
-        val bodyStr = payload.toString()
-        val maxAttempts = maxOf(1 + LlmRetryPolicy.MAX_STANDARD_RETRIES, keys.size)
+        }.toString()
+
+        var includeThinkingConfig = true
+        var includeSystemInstruction = true
+        val maxAttempts = maxOf(1 + LlmRetryPolicy.MAX_STANDARD_RETRIES, keys.size) + 2
         var lastError: AiGatewayException? = null
 
         for (attempt in 1..maxAttempts) {
             currentCoroutineContext().ensureActive()
-            val activeKey = keys[(attempt - 1) % keys.size]
+            val activeKey = keys[(attempt - 1) % keys.size].trim().trim('"', '\'')
+            val bodyStr = buildPayloadJson(includeThinkingConfig, includeSystemInstruction)
             val req = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:streamGenerateContent?alt=sse&key=$activeKey")
+                .url("https://generativelanguage.googleapis.com/v1beta/models/$cleanModelId:streamGenerateContent?alt=sse")
+                .header("x-goog-api-key", activeKey)
                 .header("Accept", "text/event-stream")
                 .post(bodyStr.toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -139,12 +166,41 @@ internal class GeminiByokGateway(
             var retryDelayMs: Long? = null
             var emittedAny = false
 
+            var completed = false
             try {
-                val response = withContext(Dispatchers.IO) { okHttp.newCall(req).execute() }
-                response.use { res ->
+                completed = SseStreamHelpers.executeCancellable(okHttp, req) { res ->
                     if (!res.isSuccessful) {
                         val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
-                        val msg = "Gemini BYOK HTTP ${res.code}: $raw".take(260)
+                        val errMessage = extractGeminiErrorMessage(raw)
+                        val msg = "Gemini BYOK ($cleanModelId) HTTP ${res.code}: $errMessage".take(320)
+                        val lowerErr = errMessage.lowercase()
+                        val isThinkingParamError = res.code == 400 && includeThinkingConfig &&
+                            (
+                                "thinking" in lowerErr ||
+                                    "includethoughts" in lowerErr ||
+                                    "thinking_level" in lowerErr ||
+                                    "thinkinglevel" in lowerErr ||
+                                    "thinking_budget" in lowerErr ||
+                                    "thinkingbudget" in lowerErr
+                                )
+                        val isSystemInstructionError = res.code == 400 && includeSystemInstruction &&
+                            (
+                                "system_instruction" in lowerErr ||
+                                    "systeminstruction" in lowerErr ||
+                                    "developer instruction" in lowerErr
+                                )
+                        if (isThinkingParamError && attempt < maxAttempts) {
+                            includeThinkingConfig = false
+                            retryDelayMs = 100L
+                            lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                            return@executeCancellable false
+                        }
+                        if (isSystemInstructionError && attempt < maxAttempts) {
+                            includeSystemInstruction = false
+                            retryDelayMs = 100L
+                            lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                            return@executeCancellable false
+                        }
                         val retrySec = RetryAfterParser.parseRetryAfterSeconds(res.header("Retry-After"), raw)
                         val isQuotaOrRate = res.code == 429 || (res.code == 403 && keys.size > 1)
                         if (attempt < maxAttempts && (isQuotaOrRate || LlmRetryPolicy.isRetryableFailure(null, msg, res.code))) {
@@ -152,6 +208,7 @@ internal class GeminiByokGateway(
                                 LlmRetryPolicy.backoffDelayMs(attempt, retrySec?.toLong(), freeGateway = false)
                             }
                             lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                            return@executeCancellable false
                         } else {
                             throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
                         }
@@ -167,6 +224,8 @@ internal class GeminiByokGateway(
                         var cacheReported = false
                         val firstTokenTimeoutMs = if (useLevelApi || budget > 0) 240_000L else 90_000L
 
+                        var lastFinishReason: String? = null
+                        var lastBlockReason: String? = null
                         BufferedReader(bodyStream).use { reader ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
@@ -183,8 +242,14 @@ internal class GeminiByokGateway(
                                 SseStreamHelpers.extractMidStreamError(root)?.let { errMsg ->
                                     throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, errMsg)
                                 }
+                                (root["promptFeedback"] as? JsonObject)
+                                    ?.get("blockReason")?.jsonPrimitive?.contentOrNull
+                                    ?.let { lastBlockReason = it }
                                 val candidates = root["candidates"] as? JsonArray ?: JsonArray(emptyList())
-                                val parts = candidates.firstOrNull()?.jsonObject
+                                val firstCandidate = candidates.firstOrNull()?.jsonObject
+                                firstCandidate?.get("finishReason")?.jsonPrimitive?.contentOrNull
+                                    ?.let { lastFinishReason = it }
+                                val parts = firstCandidate
                                     ?.get("content")?.jsonObject
                                     ?.get("parts")?.jsonArray
                                     ?: JsonArray(emptyList())
@@ -219,26 +284,33 @@ internal class GeminiByokGateway(
 
                         val full = textBuf.toString()
                         if (full.isBlank()) {
+                            val reasonNote = when {
+                                !lastBlockReason.isNullOrBlank() -> " (blocked: $lastBlockReason)"
+                                !lastFinishReason.isNullOrBlank() -> " (finishReason: $lastFinishReason)"
+                                else -> ""
+                            }
                             throw AiGatewayException(
                                 AiGatewayException.ErrorCode.NETWORK_OR_API,
-                                "Gemini BYOK returned an empty response.",
+                                "Gemini BYOK ($cleanModelId) returned an empty response$reasonNote.",
                             )
                         }
                         emitEvent(
                             LlmStreamEvent.Completed(
                                 fullText = full,
-                                modelUsed = modelId,
+                                modelUsed = cleanModelId,
                                 inputTokens = inputTokens.takeIf { it > 0L } ?: (userPrompt.length / 4L).coerceAtLeast(1L),
                                 outputTokens = outputTokens.takeIf { it > 0L } ?: (full.length / 4L).coerceAtLeast(1L),
                                 cachedTokens = cachedTokens,
+                                cacheWriteTokens = 0L,
                                 cacheReported = cacheReported,
                                 reasoningText = thinkingBuf.toString(),
                                 reasoningTokens = thoughtsTokens,
                             ),
                         )
-                        return
+                        return@executeCancellable true
                     }
                 }
+                if (completed) return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AiGatewayException) {
@@ -266,4 +338,15 @@ internal class GeminiByokGateway(
         }
         throw lastError ?: AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Gemini BYOK failed")
     }
+
+    private fun extractGeminiErrorMessage(raw: String): String = runCatching {
+        val el = json.parseToJsonElement(raw)
+        if (el is JsonObject) {
+            el["error"]?.jsonObject?.get("message")?.jsonPrimitive?.contentOrNull
+                ?: el["error"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
+                ?: raw.take(220)
+        } else {
+            raw.take(220)
+        }
+    }.getOrDefault(raw.take(220))
 }

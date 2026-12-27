@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -142,12 +143,25 @@ internal fun ChatRetryDialog(
     onDismiss: () -> Unit,
     onRetryWith: (AiProviderKind, String) -> Unit,
 ) {
-    val candidates = remember(state.firebaseBuildEnabled, state.kiloCatalogModels, state.settings.customEndpoints) {
+    val candidates = remember(
+        state.firebaseBuildEnabled,
+        state.settings.geminiByokModelId,
+        state.kiloCatalogModels,
+        state.settings.customEndpoints,
+    ) {
         buildList {
             if (state.firebaseBuildEnabled) {
                 add(Triple(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen", "Gemini 4 Hydrogen (Free)"))
             }
-            add(Triple(AiProviderKind.GEMINI_BYOK, state.settings.geminiByokModelId, "Gemini BYOK (${state.settings.geminiByokModelId})"))
+            val activeByok = com.nexo.vivigpt.core.model.DefaultModelCatalog.geminiByokModels.firstOrNull {
+                it.id == state.settings.geminiByokModelId
+            }
+            if (activeByok != null) {
+                add(Triple(AiProviderKind.GEMINI_BYOK, activeByok.id, "${activeByok.displayName} (BYOK)"))
+            }
+            com.nexo.vivigpt.core.model.DefaultModelCatalog.geminiByokModels.forEach { option ->
+                add(Triple(AiProviderKind.GEMINI_BYOK, option.id, "${option.displayName} (BYOK)"))
+            }
             state.kiloCatalogModels.take(12).forEach { model ->
                 add(Triple(model.provider, model.id, "${model.displayName} (Kilo Free)"))
             }
@@ -155,7 +169,7 @@ internal fun ChatRetryDialog(
                 val kind = if (ep.isAnthropic) AiProviderKind.ANTHROPIC_COMPAT else AiProviderKind.OPENAI_COMPAT
                 add(Triple(kind, ep.modelId, "${ep.name} (${ep.modelId})"))
             }
-        }
+        }.distinctBy { "${it.first.name}_${it.second}" }
     }
 
     AlertDialog(
@@ -177,7 +191,7 @@ internal fun ChatRetryDialog(
                     .heightIn(max = 340.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(candidates, key = { "${it.first.name}_${it.second}_${it.third}" }) { (provider, modelId, label) ->
+                itemsIndexed(candidates, key = { idx, it -> "${idx}_${it.first.name}_${it.second}" }) { _, (provider, modelId, label) ->
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = LocalViviGlass.current.glassSurfaceElevated,

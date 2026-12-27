@@ -113,14 +113,16 @@ internal fun ChatThinkingAndActivityPill(
     message: ChatMessage,
     liveSteps: List<TurnActivityStep>,
     activeTurnStartedAtMs: Long,
+    isSessionGenerating: Boolean = false,
 ) {
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
     var expanded by remember(message.id) { mutableStateOf(false) }
+    val isLive = message.isStreaming && isSessionGenerating
 
-    var liveElapsedMs by remember(message.id, message.isStreaming, activeTurnStartedAtMs) {
+    var liveElapsedMs by remember(message.id, isLive, activeTurnStartedAtMs) {
         mutableLongStateOf(
-            if (message.isStreaming && activeTurnStartedAtMs > 0L) {
+            if (isLive && activeTurnStartedAtMs > 0L) {
                 (System.currentTimeMillis() - activeTurnStartedAtMs).coerceAtLeast(0L)
             } else {
                 message.reasoningDurationMs
@@ -128,8 +130,8 @@ internal fun ChatThinkingAndActivityPill(
         )
     }
 
-    LaunchedEffect(message.isStreaming, activeTurnStartedAtMs) {
-        if (message.isStreaming) {
+    LaunchedEffect(isLive, activeTurnStartedAtMs) {
+        if (isLive) {
             val base = if (activeTurnStartedAtMs > 0L) activeTurnStartedAtMs else System.currentTimeMillis()
             while (true) {
                 liveElapsedMs = (System.currentTimeMillis() - base).coerceAtLeast(100L)
@@ -140,17 +142,17 @@ internal fun ChatThinkingAndActivityPill(
         }
     }
 
-    val effectiveElapsed = if (message.isStreaming) liveElapsedMs else message.reasoningDurationMs
+    val effectiveElapsed = if (isLive) liveElapsedMs else message.reasoningDurationMs
     val durationSec = String.format(
         Locale.getDefault(),
         "%.1fs",
         effectiveElapsed.coerceAtLeast(200L) / 1000.0,
     )
-    val stoppedByUser = !message.isStreaming && (
+    val stoppedByUser = !isLive && (
         message.turnMetrics?.stoppedByUser == true ||
             (message.text.isBlank() && !message.isError)
         )
-    val steps = if (message.isStreaming && liveSteps.isNotEmpty()) {
+    val steps = if (isLive && liveSteps.isNotEmpty()) {
         liveSteps
     } else {
         message.turnMetrics?.activitySteps.orEmpty()
@@ -161,7 +163,7 @@ internal fun ChatThinkingAndActivityPill(
     }
 
     val pillLabel = when {
-        message.isStreaming -> {
+        isLive -> {
             if (reasoningTokens > 0L) {
                 stringResource(R.string.msg_thinking_live_metrics, durationSec, reasoningTokens)
             } else {
@@ -207,7 +209,7 @@ internal fun ChatThinkingAndActivityPill(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     when {
-                        message.isStreaming -> ViviDotLoading(
+                        isLive -> ViviDotLoading(
                             color = scheme.primary,
                             modifier = Modifier.scale(0.72f),
                         )
@@ -292,7 +294,7 @@ internal fun ChatThinkingAndActivityPill(
                         }
 
                         val hasReasoning = message.reasoningText.isNotBlank()
-                        val modelLabel = message.modelDisplayName.ifBlank { "ViviGpt" }
+                        val modelLabel = message.modelDisplayName.ifBlank { "ViviGPT" }
                         if (hasReasoning) {
                             if (steps.isNotEmpty()) {
                                 HorizontalDivider(thickness = 0.5.dp, color = glass.glassBorder)

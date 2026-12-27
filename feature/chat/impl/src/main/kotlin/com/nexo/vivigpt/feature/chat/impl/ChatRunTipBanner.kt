@@ -120,7 +120,7 @@ internal fun ChatRunTipHost(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 2.dp),
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.CenterStart,
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),

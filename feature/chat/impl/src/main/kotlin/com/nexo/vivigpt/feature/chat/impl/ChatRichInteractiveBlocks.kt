@@ -3,6 +3,7 @@ package com.nexo.vivigpt.feature.chat.impl
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -539,32 +540,37 @@ internal fun RichDatePickerNode(
     val value = state.ensureText(node.id, node.label, node.defaultValue)
     var showDialog by remember(node.id) { mutableStateOf(false) }
 
-    OutlinedTextField(
-        value = value,
-        onValueChange = {},
-        readOnly = true,
-        label = { Text(node.label) },
-        placeholder = { Text(node.placeholder.ifBlank { stringResource(R.string.rich_date_pick) }) },
-        trailingIcon = {
-            Icon(
-                imageVector = Icons.Outlined.CalendarToday,
-                contentDescription = stringResource(R.string.rich_date_pick),
-            )
-        },
-        shape = RoundedCornerShape(14.dp),
+    Box(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
             .clickable { showDialog = true }
             .testTag("rich_date_${node.id}"),
-        enabled = false,
-        colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-            disabledTextColor = MaterialTheme.colorScheme.onSurface,
-            disabledBorderColor = MaterialTheme.colorScheme.outline,
-            disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            disabledTrailingIconColor = MaterialTheme.colorScheme.primary,
-        ),
-    )
+    ) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(node.label) },
+            placeholder = { Text(node.placeholder.ifBlank { stringResource(R.string.rich_date_pick) }) },
+            trailingIcon = {
+                Icon(
+                    imageVector = Icons.Outlined.CalendarToday,
+                    contentDescription = stringResource(R.string.rich_date_pick),
+                )
+            },
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = false,
+            colors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+                disabledTextColor = MaterialTheme.colorScheme.onSurface,
+                disabledBorderColor = MaterialTheme.colorScheme.outline,
+                disabledLabelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                disabledPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                disabledTrailingIconColor = MaterialTheme.colorScheme.primary,
+            ),
+        )
+    }
 
     if (showDialog) {
         val pickerState = rememberDatePickerState()

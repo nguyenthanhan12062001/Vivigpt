@@ -403,7 +403,7 @@ internal fun AssistantMessageRow(
 
     fun copyPlain(value: String) {
         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("ViviGpt", value))
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("ViviGPT", value))
     }
     val displayText = rememberPacedResponseText(
         target = message.text,
@@ -437,6 +437,7 @@ internal fun AssistantMessageRow(
                 message = message,
                 liveSteps = liveActivitySteps,
                 activeTurnStartedAtMs = activeTurnStartedAtMs,
+                isSessionGenerating = isGenerating && isLatestAssistant,
             )
         }
 

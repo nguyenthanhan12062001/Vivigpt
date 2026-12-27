@@ -1,8 +1,10 @@
 package com.example
 
+import com.nexo.vivigpt.core.common.MdBlock
 import com.nexo.vivigpt.core.common.RichNode
 import com.nexo.vivigpt.core.common.RichSegment
 import com.nexo.vivigpt.core.common.UiAction
+import com.nexo.vivigpt.core.common.parseMarkdownBlocks
 import com.nexo.vivigpt.core.common.parseRichMessage
 import com.nexo.vivigpt.core.common.sanitizeHttpUrl
 import org.junit.Assert.assertEquals
@@ -191,5 +193,39 @@ class ViviGenUiUnitTest {
         assertNull(sanitizeHttpUrl("content://media/1"))
         assertNull(sanitizeHttpUrl("https://user:pass@example.com/"))
         assertNull(sanitizeHttpUrl("not a url"))
+    }
+
+    @Test
+    fun parseLayoutWithTextHeadingAndMarkdownImageBlock() {
+        val raw = """
+            Intro text.
+
+            ![Preview Chart](https://example.com/chart.png)
+
+            ```genui
+            {
+              "type":"card",
+              "title":"Summary",
+              "children":[
+                {"type":"heading","text":"Key Findings","level":2},
+                {"type":"text","text":"Revenue grew **24%** QoQ."}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = parseRichMessage(raw, live = false)
+        assertEquals(2, parsed.segments.size)
+        val mdSegment = parsed.segments[0] as RichSegment.Markdown
+        val mdBlocks = parseMarkdownBlocks(mdSegment.text)
+        assertTrue(mdBlocks[1] is MdBlock.ImageBlock)
+        val img = mdBlocks[1] as MdBlock.ImageBlock
+        assertEquals("https://example.com/chart.png", img.url)
+        assertEquals("Preview Chart", img.alt)
+
+        val card = (parsed.segments[1] as RichSegment.UiBlock).nodes.single() as RichNode.Card
+        assertEquals(2, card.children.size)
+        assertTrue(card.children[0] is RichNode.Heading)
+        assertTrue(card.children[1] is RichNode.RichText)
     }
 }

@@ -85,7 +85,7 @@ jobs:
       - name: Upload Release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ViviGpt-release-apk
+          name: ViviGPT-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
           retention-days: 30
@@ -93,7 +93,7 @@ jobs:
       - name: Upload Release AAB artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ViviGpt-release-aab
+          name: ViviGPT-release-aab
           path: app/build/outputs/bundle/release/*.aab
           if-no-files-found: error
           retention-days: 30

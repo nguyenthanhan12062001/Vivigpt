@@ -415,7 +415,7 @@ class WebGroundingBridgeImpl(
             .containsMatchIn(query)
         val lang = if (isVi) "vi" else "en"
         val url = "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&utf8=&format=json&srlimit=4"
-        val req = Request.Builder().url(url).header("User-Agent", "ViviGptAndroid/1.0").build()
+        val req = Request.Builder().url(url).header("User-Agent", "ViviGPTAndroid/1.0").build()
         return client.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return emptyList()
             val body = res.body?.string().orEmpty()
@@ -630,7 +630,7 @@ class WebGroundingBridgeImpl(
     private suspend fun fetchRedditThreadStructured(cleanUrl: String): String? = runCatching {
         val base = cleanUrl.substringBefore('?').trimEnd('/')
         val jsonUrl = if (base.endsWith(".json")) base else "$base.json?limit=25"
-        val req = Request.Builder().url(jsonUrl).header("User-Agent", "ViviGptAndroid/1.0").build()
+        val req = Request.Builder().url(jsonUrl).header("User-Agent", "ViviGPTAndroid/1.0").build()
         executeWithSafeRedirects(req).use { res ->
             if (!res.isSuccessful) return@runCatching null
             val body = res.body?.string().orEmpty().take(300_000)

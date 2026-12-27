@@ -182,6 +182,12 @@ class SettingsViewModel(
             is SettingsUiEvent.VerifyGeminiByokKey -> verifyKey(event.key.trim())
             is SettingsUiEvent.SetGeminiByokModel -> viewModelScope.launch {
                 settingsRepository.setGeminiByokModelId(event.modelId)
+                val cur = _uiState.value.settings
+                if (cur.activeProvider == AiProviderKind.GEMINI_BYOK ||
+                    (!firebaseBuildEnabled && cur.geminiByokKey.isNotBlank())
+                ) {
+                    settingsRepository.setActiveModel(AiProviderKind.GEMINI_BYOK, event.modelId)
+                }
             }
             is SettingsUiEvent.SetKiloGatewayEnabled -> viewModelScope.launch {
                 settingsRepository.setKiloGatewayEnabled(event.enabled)
@@ -369,6 +375,10 @@ class SettingsViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isVerifyingByok = true, byokStatusMessage = null) }
             settingsRepository.setGeminiByokKey(key)
+            val curSettings = _uiState.value.settings
+            if (!firebaseBuildEnabled && curSettings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
+                settingsRepository.setActiveModel(AiProviderKind.GEMINI_BYOK, curSettings.geminiByokModelId)
+            }
             val result = aiGateway.verifyGeminiByokKey(key)
             result.onSuccess { modelCount ->
                 _uiState.update {

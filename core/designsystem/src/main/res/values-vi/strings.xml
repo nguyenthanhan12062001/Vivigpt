@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="brand_name">ViviGpt</string>
+    <string name="brand_name">ViviGPT</string>
     <string name="brand_tagline">Trợ lý AI đa năng — Online &amp; Offline</string>
 
     <!-- Navigation & Drawer -->
@@ -67,7 +67,7 @@
     <string name="chat_starter_deep_analyze_prompt">Phân tích đa chiều và so sánh ưu nhược điểm của: </string>
 
     <!-- Composer & Voice -->
-    <string name="composer_hint">Hỏi ViviGpt…</string>
+    <string name="composer_hint">Hỏi ViviGPT…</string>
     <string name="composer_listening">Đang lắng nghe…</string>
     <string name="composer_add_attachment">Đính kèm hoặc lệnh nhanh</string>
     <string name="composer_attach_image">Đính kèm ảnh</string>
@@ -128,7 +128,7 @@
     <string name="tips_hide_session">Ẩn mẹo</string>
     <string name="tip_btw">Cần hỏi nhanh chi tiết bên lề? Gõ /btw hoặc nhấn dấu + mà không làm loãng mạch chính.</string>
     <string name="tip_search_depth">Chạm biểu tượng quả địa cầu ở thanh trên để đổi độ sâu tìm kiếm từ Tức thì tới Nghiên cứu sâu.</string>
-    <string name="tip_memory">Bật Trí nhớ dài hạn trong Cài đặt để ViviGpt tự ghi nhớ sở thích xuyên suốt các hội thoại.</string>
+    <string name="tip_memory">Bật Trí nhớ dài hạn trong Cài đặt để ViviGPT tự ghi nhớ sở thích xuyên suốt các hội thoại.</string>
     <string name="tip_versions">Khi tạo lại câu trả lời, mọi phiên bản đều được giữ lại — dùng nút &lt; 1/2 &gt; để chuyển qua lại.</string>
     <string name="tip_improve_prompt">Nhấn biểu tượng tia sáng cạnh ô nhập để trau chuốt câu hỏi rõ nghĩa hơn trước khi gửi.</string>
     <string name="tip_voice_tts">Dùng micro để nhập giọng nói rảnh tay hoặc nhấn nút loa dưới câu trả lời để nghe đọc thành tiếng.</string>
@@ -232,7 +232,7 @@
 
     <!-- Web Search & Voice Subpage -->
     <string name="web_voice_title">Tìm kiếm Web &amp; Giọng nói</string>
-    <string name="web_voice_subtitle">Kích hoạt tìm kiếm web và tùy chỉnh giọng nói cho ViviGpt</string>
+    <string name="web_voice_subtitle">Kích hoạt tìm kiếm web và tùy chỉnh giọng nói cho ViviGPT</string>
     <string name="web_search_card_title">Web Search</string>
     <string name="web_search_card_sub">Tìm kiếm thông tin mới nhất từ Internet</string>
     <string name="web_keyless_title">Keyless Multi-Engine</string>
@@ -248,7 +248,7 @@
     <string name="voice_tts_sub">Điều chỉnh tốc độ đọc</string>
     <string name="voice_tts_info">Hỗ trợ nhiều giọng nói tự nhiên (tiếng Việt, tiếng Anh).</string>
     <string name="voice_tts_test">Nghe thử</string>
-    <string name="voice_tts_sample_text">Xin chào, tôi là ViviGpt, sẵn sàng hỗ trợ bạn cả online và offline.</string>
+    <string name="voice_tts_sample_text">Xin chào, tôi là ViviGPT, sẵn sàng hỗ trợ bạn cả online và offline.</string>
 
     <!-- Appearance & Language Subpage -->
     <string name="appearance_title">Giao diện &amp; Ngôn ngữ</string>
@@ -270,7 +270,7 @@
     <string name="memory_title">Trí nhớ dài hạn</string>
     <string name="memory_enable_title">Ghi nhớ sở thích &amp; ngữ cảnh</string>
     <string name="memory_enable_sub">Tự động chia sẻ thông tin đã lưu xuyên suốt các hội thoại</string>
-    <string name="memory_add_hint">Thêm thông tin hoặc sở thích để ViviGpt ghi nhớ…</string>
+    <string name="memory_add_hint">Thêm thông tin hoặc sở thích để ViviGPT ghi nhớ…</string>
     <string name="memory_add_button">Thêm</string>
     <string name="memory_empty">Chưa có ghi chú trí nhớ nào.</string>
     <string name="memory_delete">Xóa ghi chú</string>
@@ -365,7 +365,7 @@
     <string name="voice_groq_missing_key">Vui lòng nhập Groq API key trong Cài đặt → Tìm kiếm Web &amp; Giọng nói trước.</string>
     <string name="voice_groq_transcribing">Đang chuyển giọng nói qua Groq Whisper…</string>
     <string name="voice_groq_failed">Chuyển đổi thất bại: %1$s</string>
-    <string name="biometric_unlock_title">ViviGpt đang khóa</string>
+    <string name="biometric_unlock_title">ViviGPT đang khóa</string>
     <string name="biometric_unlock_subtitle">Xác thực để truy cập lịch sử hội thoại của bạn</string>
     <string name="biometric_unlock_button">Mở khóa</string>
     <string name="share_to_chat_received">Đã đưa nội dung chia sẻ vào ô nhập</string>
@@ -462,7 +462,7 @@
     <string name="slash_env_sub">Xem trạng thái model, catalog &amp; môi trường hiện tại</string>
     <string name="slash_doctor_sub">Kiểm tra cấu hình kết nối &amp; chẩn đoán lỗi</string>
     <string name="slash_agents_sub">Tạo hoặc chuyển đổi Agent chuyên biệt</string>
-    <string name="share_sheet_title">Chia sẻ vào ViviGpt</string>
+    <string name="share_sheet_title">Chia sẻ vào ViviGPT</string>
     <string name="share_sheet_new_chat">Tạo đoạn chat mới</string>
     <string name="share_sheet_append_session">Gửi vào phiên hiện tại</string>
     <string name="share_sheet_summarize">Tóm tắt</string>
@@ -488,7 +488,7 @@
     <string name="chat_show_error_details">Xem chi tiết</string>
     <string name="chat_hide_error_details">Ẩn chi tiết</string>
     <string name="chat_quote_reply">Trích dẫn trả lời</string>
-    <string name="chat_image_saved">Đã lưu ảnh vào Pictures/ViviGpt</string>
+    <string name="chat_image_saved">Đã lưu ảnh vào Pictures/ViviGPT</string>
     <string name="chat_image_save_failed">Không thể lưu ảnh</string>
     <string name="chat_save_image">Lưu ảnh</string>
     <string name="chat_share_image">Chia sẻ ảnh</string>
@@ -598,7 +598,7 @@
     <string name="storage_freed_toast">Đã giải phóng %1$s (%2$d mục)</string>
     <string name="storage_empty_scan">Đang quét dung lượng ứng dụng…</string>
     <string name="reminders_add_title">Tạo nhắc nhở mới</string>
-    <string name="reminders_text_hint">ViviGpt nên nhắc bạn điều gì?</string>
+    <string name="reminders_text_hint">ViviGPT nên nhắc bạn điều gì?</string>
     <string name="reminders_in_minutes">Sau (phút)</string>
     <string name="reminders_repeat_none">Một lần</string>
     <string name="reminders_repeat_daily">Hàng ngày</string>

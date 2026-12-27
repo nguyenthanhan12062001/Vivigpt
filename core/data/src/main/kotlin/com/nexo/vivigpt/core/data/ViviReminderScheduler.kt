@@ -45,7 +45,7 @@ object ViviReminderScheduler {
                     "Reminders",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Scheduled reminders from ViviGpt"
+                    description = "Scheduled reminders from ViviGPT"
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -136,7 +136,7 @@ class ReminderNotificationWorker(
                 ViviReminderScheduler.CHANNEL_ID,
             )
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
-                .setContentTitle("ViviGpt")
+                .setContentTitle("ViviGPT")
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

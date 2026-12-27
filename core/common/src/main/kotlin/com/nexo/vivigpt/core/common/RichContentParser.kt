@@ -22,7 +22,7 @@ private val FOLLOW_UP_MARKER_REGEX = Regex(
 private val FOLLOW_UP_PARTIAL_PREFIX_REGEX = Regex("""(?i)^\s*::f(?:o(?:l(?:l(?:o(?:w(?:-?(?:u(?:p(?:s)?)?)?)?)?)?)?)?)?\s*$""")
 private val FOLLOW_UP_BULLET_REGEX = Regex("""^(?:[-•–—]|\*(?!\*)|\d+[.)])\s+(.+)$""")
 private val ORPHAN_DIVIDER_REGEX = Regex("""^\s*(?:---+|===+|\*\*\*+)\s*$""")
-private val UI_FENCE_OPEN_REGEX = Regex("""^\s*```(?:vivigpt-ui|harness-ui)(?:\s+json)?\s*$""", RegexOption.IGNORE_CASE)
+private val UI_FENCE_OPEN_REGEX = Regex("""^\s*```(?:vivigpt-ui|harness-ui|genui)(?:\s+json)?\s*$""", RegexOption.IGNORE_CASE)
 private val BARE_MD_MARKER = Regex("""(#{1,6}|[-*+_]{1,2}|\d{1,3}[.)]|>|`{1,2}|~{1,2}|:{1,2}|\$)""")
 
 fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {

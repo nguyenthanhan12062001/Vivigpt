@@ -45,6 +45,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.nexo.vivigpt.core.common.MdBlock
+import com.nexo.vivigpt.core.common.RichNode
 import com.nexo.vivigpt.core.common.parseMarkdownBlocks as coreParseMarkdownBlocks
 import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.model.WebCitation
@@ -250,6 +251,17 @@ internal fun MarkdownResponseBody(
                         onOpenUrl = onOpenUrl,
                         onOpenCitation = onOpenCitation,
                         onCopyTsv = onCopyTsv,
+                    )
+                }
+
+                is MdBlock.ImageBlock -> {
+                    RichImageNode(
+                        node = RichNode.Image(
+                            url = block.url,
+                            alt = block.alt,
+                            caption = block.alt,
+                        ),
+                        inkColor = textColor,
                     )
                 }
             }

@@ -92,9 +92,9 @@ internal class AnthropicCompatGateway(
             var retryDelayMs: Long? = null
             var emittedAny = false
 
+            var completed = false
             try {
-                val response = withContext(Dispatchers.IO) { okHttp.newCall(request).execute() }
-                response.use { res ->
+                completed = SseStreamHelpers.executeCancellable(okHttp, request) { res ->
                     if (!res.isSuccessful) {
                         val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
                         val msg = "Anthropic HTTP ${res.code}: ${extractErrorMessage(raw)}"
@@ -102,6 +102,7 @@ internal class AnthropicCompatGateway(
                         val isQuotaOrRate = res.code == 429 || (res.code == 401 && keys.size > 1)
                         if (attempt < maxAttempts && (isQuotaOrRate || LlmRetryPolicy.isRetryableFailure(null, msg, res.code))) {
                             retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retrySec?.toLong(), freeGateway = false)
+                            return@executeCancellable false
                         } else {
                             throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
                         }
@@ -225,9 +226,10 @@ internal class AnthropicCompatGateway(
                                 reasoningText = thinkingBuffer.toString(),
                             ),
                         )
-                        return
+                        return@executeCancellable true
                     }
                 }
+                if (completed) return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AiGatewayException) {

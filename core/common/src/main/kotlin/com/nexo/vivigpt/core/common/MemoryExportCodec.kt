@@ -11,7 +11,7 @@ import java.util.UUID
 data class MemoryBackupPayload(
     val formatVersion: Int = 1,
     val exportedAtMs: Long = 0L,
-    val app: String = "ViviGpt",
+    val app: String = "ViviGPT",
     val entries: List<MemoryEntry> = emptyList(),
 )
 

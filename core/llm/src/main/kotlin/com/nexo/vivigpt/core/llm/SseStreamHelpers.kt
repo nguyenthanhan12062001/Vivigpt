@@ -2,7 +2,10 @@ package com.nexo.vivigpt.core.llm
 
 import com.nexo.vivigpt.core.model.AiProviderKind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonArray
@@ -13,8 +16,16 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
 import java.io.BufferedReader
+import java.io.IOException
 import java.security.MessageDigest
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 internal data class UsageExtractionResult(
     val inputTokens: Long = 0L,
@@ -65,6 +76,47 @@ internal object SseStreamHelpers {
                 "Stream stalled for ${stallTimeoutMs / 1000}s without data.",
                 e,
             )
+        }
+    }
+
+    /**
+     * Executes an OkHttp request in a coroutine-cancellable way and keeps the
+     * underlying Call bound to the active coroutine Job so cancelling Stop aborts
+     * blocked socket reads immediately.
+     */
+    suspend fun <T> executeCancellable(
+        okHttp: OkHttpClient,
+        request: Request,
+        block: suspend (Response) -> T,
+    ): T {
+        val call = okHttp.newCall(request)
+        val response = suspendCancellableCoroutine<Response> { cont ->
+            cont.invokeOnCancellation { runCatching { call.cancel() } }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isCancelled) return
+                    cont.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    if (cont.isCancelled) {
+                        runCatching { response.close() }
+                        return
+                    }
+                    cont.resume(response)
+                }
+            })
+        }
+        val cancelHandle = currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                runCatching { call.cancel() }
+                runCatching { response.close() }
+            }
+        }
+        return try {
+            response.use { block(it) }
+        } finally {
+            cancelHandle?.dispose()
         }
     }
 

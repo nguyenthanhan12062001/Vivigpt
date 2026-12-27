@@ -441,7 +441,7 @@ internal object ChatImageStorageActions {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, name)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ViviGpt")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/ViviGPT")
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
@@ -455,7 +455,7 @@ internal object ChatImageStorageActions {
             } else {
                 val parent = context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)
                     ?: File(context.filesDir, "images")
-                val dir = File(parent, "ViviGpt").apply { mkdirs() }
+                val dir = File(parent, "ViviGPT").apply { mkdirs() }
                 val target = File(dir, name)
                 target.writeBytes(bytes)
                 MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), arrayOf("image/jpeg"), null)

@@ -46,6 +46,9 @@ internal fun rememberPacedResponseText(
             revealed.intValue = latest.value.length
             return@LaunchedEffect
         }
+        if (revealed.intValue > latest.value.length) {
+            revealed.intValue = latest.value.length
+        }
         var lastTick = 0L
         fun hasMore(): Boolean {
             val txt = latest.value
@@ -53,14 +56,7 @@ internal fun rememberPacedResponseText(
             return nextRevealBoundary(txt, cur, cur + 1) > cur
         }
         while (true) {
-            snapshotFlow {
-                val txt = latest.value
-                val cur = revealed.intValue
-                if (cur > txt.length) {
-                    revealed.intValue = txt.length
-                }
-                hasMore()
-            }.first { it }
+            snapshotFlow { hasMore() }.first { it }
             while (hasMore()) {
                 withFrameMillis { frameMs ->
                     val elapsed = frameMs - lastTick

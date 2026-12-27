@@ -534,7 +534,7 @@ fun ChatScreen(
             isGenerating = state.isGenerating,
             onCopy = {
                 val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("ViviGpt", target.text))
+                cm.setPrimaryClip(android.content.ClipData.newPlainText("ViviGPT", target.text))
                 scope.launch { snackbarHostState.showSnackbar(copiedText) }
             },
             onQuote = { viewModel.onEvent(ChatUiEvent.SetQuoteSnippet(target.text.take(140))) },

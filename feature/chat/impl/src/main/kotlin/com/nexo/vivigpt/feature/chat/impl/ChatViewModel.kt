@@ -358,6 +358,9 @@ class ChatViewModel(
         if (!firebaseBuildEnabled && provider == AiProviderKind.GEMINI_FREE_FIREBASE) return
         viewModelScope.launch {
             settingsRepository.setActiveModel(provider, modelId)
+            if (provider == AiProviderKind.GEMINI_BYOK) {
+                settingsRepository.setGeminiByokModelId(modelId)
+            }
             val key = "${provider.name}::$modelId"
             val currentPrefs = _uiState.value.visibilityPrefs
             val nextRecent = (listOf(key) + currentPrefs.recentIds.filterNot { it == key }).take(8)
@@ -471,7 +474,39 @@ class ChatViewModel(
         if (sessionId == null) return
         messagesJob = viewModelScope.launch {
             chatRepository.observeMessages(sessionId).collectLatest { list ->
-                _uiState.update { it.copy(messages = list) }
+                val isIdle = !_uiState.value.isGenerating && generationJob?.isActive != true
+                val sanitizedList = if (isIdle) {
+                    val orphans = list.filter { it.isStreaming }
+                    if (orphans.isNotEmpty()) {
+                        orphans.forEach { stale ->
+                            runCatching {
+                                chatRepository.updateMessage(
+                                    sessionId,
+                                    stale.copy(
+                                        isStreaming = false,
+                                        turnMetrics = (stale.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
+                                    ),
+                                )
+                            }
+                        }
+                        runCatching { chatRepository.setSessionGenerating(sessionId, false) }
+                        list.map { msg ->
+                            if (msg.isStreaming) {
+                                msg.copy(
+                                    isStreaming = false,
+                                    turnMetrics = (msg.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
+                                )
+                            } else {
+                                msg
+                            }
+                        }
+                    } else {
+                        list
+                    }
+                } else {
+                    list
+                }
+                _uiState.update { it.copy(messages = sanitizedList) }
             }
         }
         todosJob = viewModelScope.launch {
@@ -559,7 +594,7 @@ class ChatViewModel(
                             id = UUID.randomUUID().toString(),
                             role = MessageRole.ASSISTANT,
                             text = report,
-                            modelDisplayName = "ViviGpt Diagnostics",
+                            modelDisplayName = "ViviGPT Diagnostics",
                             createdAtMs = System.currentTimeMillis(),
                         ),
                     )
@@ -653,7 +688,7 @@ class ChatViewModel(
                             id = UUID.randomUUID().toString(),
                             role = MessageRole.ASSISTANT,
                             text = report,
-                            modelDisplayName = "ViviGpt Tools",
+                            modelDisplayName = "ViviGPT Tools",
                             createdAtMs = System.currentTimeMillis(),
                         ),
                     )
@@ -686,7 +721,7 @@ class ChatViewModel(
                             id = UUID.randomUUID().toString(),
                             role = MessageRole.ASSISTANT,
                             text = report,
-                            modelDisplayName = "ViviGpt Recall",
+                            modelDisplayName = "ViviGPT Recall",
                             createdAtMs = System.currentTimeMillis(),
                         ),
                     )
@@ -704,7 +739,7 @@ class ChatViewModel(
                     } else {
                         val h = match.groupValues[1].toInt()
                         val m = match.groupValues[2].toInt()
-                        val label = match.groupValues[3].trim().ifBlank { "ViviGpt" }
+                        val label = match.groupValues[3].trim().ifBlank { "ViviGPT" }
                         val ok = com.nexo.vivigpt.core.data.ViviClockIntents.setAlarm(ctx, h, m, label)
                         _effects.send(ChatEffect.ShowMessage(if (ok) "Opening Clock alarm %02d:%02d".format(h, m) else "Clock app unavailable"))
                     }
@@ -719,7 +754,7 @@ class ChatViewModel(
                     if (ctx == null || mins == null || mins <= 0) {
                         _effects.send(ChatEffect.ShowMessage("Usage: /timer <minutes>"))
                     } else {
-                        val ok = com.nexo.vivigpt.core.data.ViviClockIntents.setTimer(ctx, mins * 60, "ViviGpt Timer")
+                        val ok = com.nexo.vivigpt.core.data.ViviClockIntents.setTimer(ctx, mins * 60, "ViviGPT Timer")
                         _effects.send(ChatEffect.ShowMessage(if (ok) "Opening Clock timer (${mins}m)" else "Clock app unavailable"))
                     }
                 }
@@ -899,6 +934,19 @@ class ChatViewModel(
                     isGenerating = true,
                 )
             }
+            // Clear any previously stuck streaming placeholders in this session before starting a new turn.
+            val staleStreaming = state.messages.filter { it.isStreaming }
+            staleStreaming.forEach { stale ->
+                runCatching {
+                    chatRepository.updateMessage(
+                        sid,
+                        stale.copy(
+                            isStreaming = false,
+                            turnMetrics = (stale.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
+                        ),
+                    )
+                }
+            }
             chatRepository.saveMessage(sid, userMsg)
             chatRepository.saveMessage(sid, placeholderAssistant)
             chatRepository.setSessionGenerating(sid, true)
@@ -926,11 +974,15 @@ class ChatViewModel(
         val state = _uiState.value
         val sid = state.sessionId ?: return
         if (state.isGenerating) return
-        val index = state.messages.indexOfFirst { it.id == messageId }
-        if (index <= 0) return
-        val previousUser = state.messages.subList(0, index).lastOrNull { it.role == MessageRole.USER } ?: return
-        val target = state.messages[index]
-        val existingVersions = if (target.versions.isEmpty()) {
+        val snapshot = state.messages.toList()
+        val index = snapshot.indexOfFirst { it.id == messageId }
+        if (index <= 0 || index >= snapshot.size) return
+        val prevUserIndex = snapshot.take(index).indexOfLast { it.role == MessageRole.USER }
+        if (prevUserIndex < 0) return
+        val previousUser = snapshot[prevUserIndex]
+        val priorHistory = snapshot.take(prevUserIndex).toList()
+        val target = snapshot[index]
+        val existingVersions = if (target.versions.isEmpty() && !target.isError && target.text.isNotBlank()) {
             listOf(
                 AnswerVersion(
                     id = UUID.randomUUID().toString(),
@@ -948,8 +1000,7 @@ class ChatViewModel(
 
         generationJob?.cancel()
         generationJob = viewModelScope.launch {
-            _uiState.update { it.copy(isGenerating = true) }
-            chatRepository.setSessionGenerating(sid, true)
+            _uiState.update { it.copy(isGenerating = true, liveStatusText = "Connecting...") }
             val labelOverride = overrideSettings?.activeModelId ?: state.activeModelLabel
             val streamingCopy = target.copy(
                 text = "",
@@ -958,16 +1009,48 @@ class ChatViewModel(
                 isError = false,
                 versions = existingVersions,
                 modelDisplayName = labelOverride,
+                turnMetrics = null,
             )
-            chatRepository.updateMessage(sid, streamingCopy)
-            streamIntoAssistantMessage(
-                sessionId = sid,
-                assistantMessage = streamingCopy,
-                history = state.messages.subList(0, index - 1),
-                prompt = previousUser.text,
-                appendAsNewVersion = true,
-                settingsOverride = overrideSettings,
-            )
+            try {
+                chatRepository.setSessionGenerating(sid, true)
+                chatRepository.updateMessage(sid, streamingCopy)
+                streamIntoAssistantMessage(
+                    sessionId = sid,
+                    assistantMessage = streamingCopy,
+                    history = priorHistory,
+                    prompt = previousUser.text,
+                    appendAsNewVersion = true,
+                    settingsOverride = overrideSettings,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                runCatching {
+                    chatRepository.updateMessage(
+                        sid,
+                        streamingCopy.copy(
+                            text = mapGatewayError(e),
+                            isStreaming = false,
+                            isError = true,
+                            turnMetrics = ChatTurnMetrics(
+                                modelUsed = labelOverride,
+                                provider = (overrideSettings ?: state.settings).activeProvider,
+                                rawErrorDetail = buildRawErrorDetail(e),
+                            ),
+                        ),
+                    )
+                    chatRepository.setSessionGenerating(sid, false)
+                }
+                _uiState.update {
+                    it.copy(
+                        isGenerating = false,
+                        isSearchingWeb = false,
+                        liveStatusText = null,
+                        turnActivitySteps = emptyList(),
+                        activeTurnStartedAtMs = 0L,
+                    )
+                }
+            }
         }
     }
 
@@ -1278,23 +1361,27 @@ class ChatViewModel(
             val errSteps = activitySteps.mapIndexed { idx, step ->
                 if (!step.done && idx == activitySteps.lastIndex) step.copy(done = true, isError = true) else step
             }
-            chatRepository.updateMessage(
-                sessionId,
-                assistantMessage.copy(
-                    text = mapGatewayError(e),
-                    reasoningText = reasoningBuffer.toString(),
-                    citations = citations,
-                    isStreaming = false,
-                    isError = true,
-                    turnMetrics = ChatTurnMetrics(
-                        elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(100L),
-                        modelUsed = assistantMessage.modelDisplayName,
-                        provider = settings.activeProvider,
-                        rawErrorDetail = rawDetail,
-                        activitySteps = errSteps,
-                    ),
-                ),
-            )
+            withContext(NonCancellable) {
+                runCatching {
+                    chatRepository.updateMessage(
+                        sessionId,
+                        assistantMessage.copy(
+                            text = mapGatewayError(e),
+                            reasoningText = reasoningBuffer.toString(),
+                            citations = citations,
+                            isStreaming = false,
+                            isError = true,
+                            turnMetrics = ChatTurnMetrics(
+                                elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(100L),
+                                modelUsed = assistantMessage.modelDisplayName,
+                                provider = settings.activeProvider,
+                                rawErrorDetail = rawDetail,
+                                activitySteps = errSteps,
+                            ),
+                        ),
+                    )
+                }
+            }
         } finally {
             ChatGenerationService.stop(appContext)
             var nextEntry: QueueEntry? = null
@@ -1417,9 +1504,10 @@ class ChatViewModel(
     private fun stopGeneration() {
         val runningJob = generationJob
         generationJob = null
+        val sid = _uiState.value.sessionId
+        val streamingIds = _uiState.value.messages.filter { it.isStreaming }.map { it.id }.toSet()
         runningJob?.cancel()
         ChatGenerationService.stop(appContext)
-        val sid = _uiState.value.sessionId
         _uiState.update { state ->
             state.copy(
                 isGenerating = false,
@@ -1428,7 +1516,7 @@ class ChatViewModel(
                 turnActivitySteps = emptyList(),
                 activeTurnStartedAtMs = 0L,
                 messages = state.messages.map {
-                    if (it.isStreaming) {
+                    if (it.isStreaming || it.id in streamingIds) {
                         it.copy(
                             isStreaming = false,
                             turnMetrics = (it.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
@@ -1439,18 +1527,41 @@ class ChatViewModel(
                 },
             )
         }
+        // Immediately persist stopped state to Room without blocking on network socket teardown.
         viewModelScope.launch {
-            runningJob?.join()
             if (sid != null) {
-                val leftover = runCatching { chatRepository.observeMessages(sid).first().filter { it.isStreaming } }.getOrDefault(emptyList())
+                val nowStreaming = runCatching {
+                    chatRepository.observeMessages(sid).first().filter { it.isStreaming || it.id in streamingIds }
+                }.getOrDefault(emptyList())
+                nowStreaming.forEach {
+                    runCatching {
+                        chatRepository.updateMessage(
+                            sid,
+                            it.copy(
+                                isStreaming = false,
+                                turnMetrics = (it.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
+                            ),
+                        )
+                    }
+                }
+                chatRepository.setSessionGenerating(sid, false)
+            }
+            // Sweep again once the cancelled job finishes winding down.
+            runCatching { runningJob?.join() }
+            if (sid != null) {
+                val leftover = runCatching {
+                    chatRepository.observeMessages(sid).first().filter { it.isStreaming }
+                }.getOrDefault(emptyList())
                 leftover.forEach {
-                    chatRepository.updateMessage(
-                        sid,
-                        it.copy(
-                            isStreaming = false,
-                            turnMetrics = (it.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
-                        ),
-                    )
+                    runCatching {
+                        chatRepository.updateMessage(
+                            sid,
+                            it.copy(
+                                isStreaming = false,
+                                turnMetrics = (it.turnMetrics ?: ChatTurnMetrics()).copy(stoppedByUser = true),
+                            ),
+                        )
+                    }
                 }
                 chatRepository.setSessionGenerating(sid, false)
             }

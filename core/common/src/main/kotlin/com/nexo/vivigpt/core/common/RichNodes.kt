@@ -57,6 +57,16 @@ sealed interface RichNode {
     data object Divider : RichNode
 
     // --- Text Components ---
+    data class Heading(
+        val text: String,
+        val level: Int = 2,
+    ) : RichNode
+
+    data class RichText(
+        val text: String,
+        val tone: String = "neutral",
+    ) : RichNode
+
     data class Badge(
         val text: String,
         val tone: String = "neutral",
@@ -365,6 +375,8 @@ internal fun summarizeRichNode(node: RichNode): String = when (node) {
     is RichNode.Details -> listOf(node.title, node.body).filter { it.isNotBlank() }.joinToString("\n")
     is RichNode.Choices -> node.title
     is RichNode.Table -> node.title
+    is RichNode.Heading -> node.text
+    is RichNode.RichText -> node.text
     is RichNode.Badge -> node.text
     is RichNode.Caption -> node.text
     is RichNode.Math -> listOf(node.label, node.expression).filter { it.isNotBlank() }.joinToString(": ")
@@ -498,6 +510,22 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
         "divider" -> RichNode.Divider
 
         // --- Text Components ---
+        "heading", "title" -> {
+            val text = map.str("text").ifBlank { map.str("title") }.ifBlank { map.str("label") }
+            if (text.isBlank()) null
+            else RichNode.Heading(
+                text = text,
+                level = map.int("level", 2).coerceIn(1, 4),
+            )
+        }
+        "text", "paragraph", "markdown", "rich_text" -> {
+            val text = map.str("text").ifBlank { map.str("body") }.ifBlank { map.str("markdown") }.ifBlank { map.str("content") }
+            if (text.isBlank()) null
+            else RichNode.RichText(
+                text = text,
+                tone = map.str("tone").ifBlank { "neutral" },
+            )
+        }
         "badge", "tag", "pill" -> {
             val text = map.str("text").ifBlank { map.str("label") }
             if (text.isBlank()) null

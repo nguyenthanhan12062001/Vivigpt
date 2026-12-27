@@ -22,7 +22,7 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "ViviGpt"
+rootProject.name = "ViviGPT"
 
 include(
   ":app",

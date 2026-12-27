@@ -138,15 +138,16 @@ internal class OpenAiResponsesGateway(
             var retryDelayMs: Long? = null
             var emittedAny = false
 
+            var completed = false
             try {
-                val response = withContext(Dispatchers.IO) { okHttp.newCall(request).execute() }
-                response.use { res ->
+                completed = SseStreamHelpers.executeCancellable(okHttp, request) { res ->
                     if (!res.isSuccessful) {
                         val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
                         val msg = "Responses HTTP ${res.code}: $raw".take(240)
                         val retrySec = RetryAfterParser.parseRetryAfterSeconds(res.header("Retry-After"), raw)
                         if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(null, msg, res.code)) {
                             retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retrySec?.toLong(), freeGateway = false)
+                            return@executeCancellable false
                         } else {
                             throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
                         }
@@ -223,9 +224,10 @@ internal class OpenAiResponsesGateway(
                                 reasoningText = reasoningBuf.toString(),
                             ),
                         )
-                        return
+                        return@executeCancellable true
                     }
                 }
+                if (completed) return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AiGatewayException) {

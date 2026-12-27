@@ -23,6 +23,7 @@ sealed interface MdBlock {
     ) : MdBlock
     data class ListBlock(val items: List<MdListItem>) : MdBlock
     data class QuoteBlock(val text: String) : MdBlock
+    data class ImageBlock(val url: String, val alt: String = "") : MdBlock
     data object HorizontalRule : MdBlock
 }
 
@@ -31,6 +32,7 @@ private val ORDERED_REGEX = Regex("""^(\s*)(\d+[.)])\s+(.+)$""")
 private val HEADING_REGEX = Regex("""^(#{1,6})\s+(.+)$""")
 private val HR_REGEX = Regex("""^\s*(?:---+|\*\*\*+|___+)\s*$""")
 private val TABLE_SEP_CELL_REGEX = Regex("""^:?-{2,}:?$""")
+private val MD_IMAGE_LINE_REGEX = Regex("""^!\[([^\]\n]*)\]\((https?://[^\s)\n]+)\)$""")
 
 fun parseMarkdownBlocks(raw: String): List<MdBlock> {
     if (raw.isEmpty()) return emptyList()
@@ -83,7 +85,19 @@ fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             continue
         }
 
-        // 3. Horizontal rule (---, ***, ___)
+        // 3. Standalone Markdown Image (![alt](https://...))
+        val imageMatch = MD_IMAGE_LINE_REGEX.matchEntire(trimmed)
+        if (imageMatch != null) {
+            val safeUrl = sanitizeHttpUrl(imageMatch.groupValues[2])
+            if (safeUrl != null) {
+                flushParagraph()
+                result += MdBlock.ImageBlock(url = safeUrl, alt = imageMatch.groupValues[1].trim())
+                i++
+                continue
+            }
+        }
+
+        // 4. Horizontal rule (---, ***, ___)
         if (HR_REGEX.matches(trimmed)) {
             flushParagraph()
             result += MdBlock.HorizontalRule

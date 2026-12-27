@@ -474,15 +474,16 @@ class ViviAiGateway(
 
     override suspend fun verifyGeminiByokKey(apiKey: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val firstKey = SseStreamHelpers.parsePooledKeys(apiKey).firstOrNull().orEmpty()
+            val firstKey = SseStreamHelpers.parsePooledKeys(apiKey).firstOrNull().orEmpty().trim('"', '\'')
             require(firstKey.isNotEmpty()) { "Empty API key" }
             val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models?key=$firstKey")
+                .url("https://generativelanguage.googleapis.com/v1beta/models")
+                .header("x-goog-api-key", firstKey)
                 .get()
                 .build()
             okHttp.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) error("HTTP ${response.code}")
+                if (!response.isSuccessful) error("HTTP ${response.code}: ${extractErrorMessage(body)}")
                 val root = json.parseToJsonElement(body).jsonObject
                 root["models"]?.jsonArray?.size ?: 0
             }
@@ -610,15 +611,15 @@ class ViviAiGateway(
         }
 
         val reasoningEffort = ThinkingSpecs.openAiReasoningEffort(modelId, thinkingLevel)
-        val payload = buildJsonObject {
-            put("model", modelId)
+        fun buildPayloadJson(targetModel: String, minimal: Boolean): String = buildJsonObject {
+            put("model", targetModel)
             put("messages", messages)
             put("stream", true)
-            if (!isPollinations) {
+            if (!isPollinations && !minimal) {
                 putJsonObject("stream_options") { put("include_usage", true) }
                 put("prompt_cache_key", cacheKey)
                 put("user", cacheKey)
-                val lowerModel = modelId.lowercase()
+                val lowerModel = targetModel.lowercase()
                 val supportsReasoningEffortParam = listOf(
                     "reason", "r1", "thinking", "gpt-5", "gpt-oss", "o1", "o3", "o4",
                     "gemini", "claude-3-7", "claude-4", "claude-sonnet-4", "claude-opus-4",
@@ -628,22 +629,31 @@ class ViviAiGateway(
                     put("reasoning_effort", reasoningEffort)
                 }
             }
-        }
-        val payloadString = payload.toString()
+        }.toString()
 
+        var activeUrl = url
+        var activeModel = modelId
+        var minimalPayload = false
+        var triedAltKiloUrl = false
+        var triedKiloAutoFallback = false
+        var triedPollinationsFallback = false
         val maxAttempts = maxOf(
             1 + if (freeGateway) LlmRetryPolicy.MAX_FREE_GATEWAY_RETRIES else LlmRetryPolicy.MAX_STANDARD_RETRIES,
             keys.size,
-        )
+        ) + if (freeGateway) 4 else 0
         var lastError: AiGatewayException? = null
 
         for (attempt in 1..maxAttempts) {
             currentCoroutineContext().ensureActive()
             val activeKey = if (keys.isEmpty()) null else keys[(attempt - 1) % keys.size]
+            val activeIsPollinations = "pollinations.ai" in activeUrl.lowercase()
+            val payloadString = buildPayloadJson(activeModel, minimalPayload || activeIsPollinations)
             val builder = Request.Builder()
-                .url(url)
+                .url(activeUrl)
                 .header("Accept", "text/event-stream")
-                .header("User-Agent", "ViviGpt-Android/1.0")
+                .header("User-Agent", "ViviGPT-Android/1.0")
+                .header("HTTP-Referer", "https://vivigpt.nexo.app")
+                .header("X-Title", "ViviGPT")
                 .post(payloadString.toRequestBody("application/json; charset=utf-8".toMediaType()))
             if (!activeKey.isNullOrBlank()) {
                 builder.header("Authorization", "Bearer $activeKey")
@@ -653,12 +663,13 @@ class ViviAiGateway(
             var retryDelayMs: Long? = null
             var emittedAny = false
 
+            var completed = false
             try {
-                val response = withContext(Dispatchers.IO) { okHttp.newCall(request).execute() }
-                response.use { res ->
+                completed = SseStreamHelpers.executeCancellable(okHttp, request) { res ->
                     if (!res.isSuccessful) {
                         val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
-                        val msg = "Gateway HTTP ${res.code}: ${extractErrorMessage(raw)}"
+                        val errText = extractErrorMessage(raw)
+                        val msg = "Gateway HTTP ${res.code}: $errText"
                         val harnessClass = RetryAfterParser.classifyHarnessError(
                             httpStatus = res.code,
                             responseBody = raw,
@@ -669,12 +680,51 @@ class ViviAiGateway(
                                 code = AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT,
                                 message = msg,
                                 harnessLimitInfo = HarnessRateLimitInfo(
-                                    modelId = modelId,
+                                    modelId = activeModel,
                                     isQuotaExhausted = true,
                                     retryAfterSeconds = harnessClass.retryAfterSeconds,
-                                    detail = extractErrorMessage(raw),
+                                    detail = errText,
                                 ),
                             )
+                        }
+                        // Fallback sequence for free Kilo gateway models when an upstream model/endpoint rejects requests.
+                        val isRouteOrProviderReject = res.code in setOf(400, 401, 403, 404, 502, 503)
+                        if (freeGateway && attempt < maxAttempts && isRouteOrProviderReject) {
+                            when {
+                                res.code in setOf(400, 404) && !minimalPayload -> {
+                                    minimalPayload = true
+                                    retryDelayMs = 120L
+                                    lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                                    return@executeCancellable false
+                                }
+                                !triedAltKiloUrl && activeUrl == KiloCatalogUrls.KILO_CHAT_URL -> {
+                                    triedAltKiloUrl = true
+                                    activeUrl = KiloCatalogUrls.KILO_CHAT_ALT_URL
+                                    retryDelayMs = 180L
+                                    lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                                    return@executeCancellable false
+                                }
+                                !triedKiloAutoFallback && activeModel != "kilo-auto/free" && !activeIsPollinations -> {
+                                    triedKiloAutoFallback = true
+                                    activeModel = "kilo-auto/free"
+                                    activeUrl = KiloCatalogUrls.KILO_CHAT_ALT_URL
+                                    minimalPayload = true
+                                    retryDelayMs = 220L
+                                    Log.w(TAG, "Kilo model $modelId returned HTTP ${res.code}; falling back to kilo-auto/free")
+                                    lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                                    return@executeCancellable false
+                                }
+                                !triedPollinationsFallback && !activeIsPollinations && activeKey.isNullOrBlank() && imageAttachments.isEmpty() -> {
+                                    triedPollinationsFallback = true
+                                    activeModel = "openai-fast"
+                                    activeUrl = KiloCatalogUrls.POLLINATIONS_CHAT_URL
+                                    minimalPayload = true
+                                    retryDelayMs = 250L
+                                    Log.w(TAG, "Kilo gateway returned HTTP ${res.code}; falling back to keyless openai-fast")
+                                    lastError = AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                                    return@executeCancellable false
+                                }
+                            }
                         }
                         val retrySec = RetryAfterParser.parseRetryAfterSeconds(res.header("Retry-After"), raw)
                         val isKeyRotatable = (res.code == 401 || res.code == 429) && keys.size > 1
@@ -686,15 +736,16 @@ class ViviAiGateway(
                                 code = if (freeGateway && res.code == 429) AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT else AiGatewayException.ErrorCode.NETWORK_OR_API,
                                 message = msg,
                                 harnessLimitInfo = harnessClass?.let {
-                                    HarnessRateLimitInfo(modelId, it.isQuotaExhausted, it.retryAfterSeconds, extractErrorMessage(raw))
+                                    HarnessRateLimitInfo(activeModel, it.isQuotaExhausted, it.retryAfterSeconds, errText)
                                 },
                             )
+                            return@executeCancellable false
                         } else {
                             throw AiGatewayException(
                                 code = if (freeGateway && harnessClass != null) AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT else AiGatewayException.ErrorCode.NETWORK_OR_API,
                                 message = msg,
                                 harnessLimitInfo = harnessClass?.let {
-                                    HarnessRateLimitInfo(modelId, it.isQuotaExhausted, it.retryAfterSeconds, extractErrorMessage(raw))
+                                    HarnessRateLimitInfo(activeModel, it.isQuotaExhausted, it.retryAfterSeconds, errText)
                                 },
                             )
                         }
@@ -712,7 +763,12 @@ class ViviAiGateway(
                             val msgObj = choices.firstOrNull()?.jsonObject?.get("message")?.jsonObject
                             val full = SseStreamHelpers.extractContentDelta(msgObj)
                                 .orEmpty()
-                                .ifBlank { error("Empty gateway response") }
+                                .ifBlank {
+                                    throw AiGatewayException(
+                                        AiGatewayException.ErrorCode.NETWORK_OR_API,
+                                        "Empty gateway response",
+                                    )
+                                }
                             val usage = SseStreamHelpers.extractUsage(root["usage"] as? JsonObject)
                             val reasoningText = SseStreamHelpers.extractReasoningDelta(msgObj).orEmpty()
                             if (reasoningText.isNotEmpty()) emitEvent(LlmStreamEvent.ReasoningDelta(reasoningText))
@@ -720,16 +776,17 @@ class ViviAiGateway(
                             emitEvent(
                                 LlmStreamEvent.Completed(
                                     fullText = full,
-                                    modelUsed = modelId,
+                                    modelUsed = activeModel,
                                     inputTokens = usage.inputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
                                     outputTokens = usage.outputTokens.takeIf { it > 0L } ?: estimateTokens(full),
                                     cachedTokens = usage.cachedTokens,
                                     cacheWriteTokens = usage.cacheWriteTokens,
                                     cacheReported = usage.cacheReported,
                                     reasoningText = reasoningText,
+                                    fallbackModelUsed = if (activeModel != modelId) activeModel else null,
                                 ),
                             )
-                            return
+                            return@executeCancellable true
                         }
 
                         val bodyStream = res.body?.charStream()
@@ -776,18 +833,20 @@ class ViviAiGateway(
                         emitEvent(
                             LlmStreamEvent.Completed(
                                 fullText = full,
-                                modelUsed = modelId,
+                                modelUsed = activeModel,
                                 inputTokens = usage.inputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
                                 outputTokens = usage.outputTokens.takeIf { it > 0L } ?: estimateTokens(full),
                                 cachedTokens = usage.cachedTokens,
                                 cacheWriteTokens = usage.cacheWriteTokens,
                                 cacheReported = usage.cacheReported,
                                 reasoningText = reasoningBuffer.toString(),
+                                fallbackModelUsed = if (activeModel != modelId) activeModel else null,
                             ),
                         )
-                        return
+                        return@executeCancellable true
                     }
                 }
+                if (completed) return
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AiGatewayException) {
@@ -833,7 +892,16 @@ class ViviAiGateway(
     private fun extractErrorMessage(raw: String): String = runCatching {
         val el = json.parseToJsonElement(raw)
         if (el is JsonObject) {
-            el["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content ?: raw.take(180)
+            val errObj = el["error"] as? JsonObject
+            val primary = errObj?.get("message")?.jsonPrimitive?.contentOrNull
+            val metaRaw = (errObj?.get("metadata") as? JsonObject)?.get("raw")?.jsonPrimitive?.contentOrNull
+            val providerName = (errObj?.get("metadata") as? JsonObject)?.get("provider_name")?.jsonPrimitive?.contentOrNull
+            when {
+                !metaRaw.isNullOrBlank() && primary == "Provider returned error" ->
+                    listOfNotNull(providerName, metaRaw.take(180)).joinToString(": ")
+                !primary.isNullOrBlank() -> primary
+                else -> raw.take(180)
+            }
         } else {
             raw.take(180)
         }
