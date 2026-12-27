@@ -2,26 +2,26 @@
 
 > **Quy tắc làm việc (Bắt buộc):** Ưu tiên đọc `docs/CODEBASE_MAP.md` trước khi bắt đầu mọi tác vụ. Hạn chế quét toàn cục codebase — chỉ tìm kiếm/quét mở rộng khi thông tin trong codebase map bị thiếu hoặc sai lệch so với thực tế.
 
-> **Trạng thái hiện tại (Phase 1 — Đã hoàn thành & build pass):** Đã hoàn thành toàn bộ 13 module Phase 1 (Firebase AI Logic + App Check, Neo-Glass UI theo mockup, `:feature:chat:impl`, `:feature:localmodel:impl`, `:feature:web:impl`, `:feature:settings:impl`, `:app` shell/drawer/nav), `docs/CODEBASE_MAP.md`, và `ghichuphathanh.md`. `compile_applet` build thành công.
+> **Trạng thái hiện tại (Phase 3 — Hoàn tất phần Kotlin/Android):** Toàn bộ 13 module, các tính năng chat đa phương thức, xem trước artifact/toán/sơ đồ offline, nén ngữ cảnh tự động, sao lưu trí nhớ JSON, tính chi phí USD, đọc web sâu đa bước, kiểm tra `Safetensors` + benchmark I/O & RAM, scaffold C++/CMake, backup/ProGuard và unit test đã hoàn tất. *(Lưu ý: `libvivi_local.so` của `llama.cpp` cần biên dịch bằng Android NDK/CMake bên ngoài container).*
 
 ### Tiến Độ Thực Tế (Đối Chiếu Trên Ổ Đĩa)
 - [x] **Firebase AI Logic & App Check:** Đã provision (`google-services.json`, `firebase_applet_config.xml`), hoàn thiện `AppCheckInitializer.kt` (`configureAppCheck`).
 - [x] **Nhận diện & Typography:** Custom adaptive launcher icon (đã xóa `.webp` mặc định), font local `Plus Jakarta Sans`, `Space Grotesk`, `JetBrains Mono`.
 - [x] **Cấu hình Gradle & Đa ngôn ngữ:** 13 module API/Impl, `libs.versions.toml`, `ENABLE_FIREBASE_AI_LOGIC`, `AndroidManifest.xml`, `locales_config.xml` (`en`, `vi`), `Theme.AppCompat.DayNight.NoActionBar`.
-- [x] **`:core:common`:** `CommonUtils.kt`, `PublicHttpAddresses.kt`, `SearchPassages.kt`, `RichContentParser.kt`.
-- [x] **`:core:model`:** `AiModels.kt`, `ChatModels.kt`, `SettingsModels.kt`.
+- [x] **`:core:common`:** `CommonUtils.kt`, `PublicHttpAddresses.kt`, `SearchPassages.kt`, `RichContentParser.kt`, `ModelPricing.kt`, `MemoryExportCodec.kt`, `MemoryAutoExtractor.kt`.
+- [x] **`:core:model`:** `AiModels.kt`, `ChatModels.kt` (`PendingAttachment`), `SettingsModels.kt`.
 - [x] **`:core:designsystem`:** `strings.xml` + `values-vi/strings.xml`, `ViviColors.kt` (Light Pearl / Dark Obsidian / AMOLED), `ViviType.kt`, `ViviTheme.kt`, `ViviBrandLogo.kt`, `ViviComponents.kt` (`ViviScallopShape`).
-- [x] **`:core:data` (Phase 1):** `Repositories.kt`, `DataStoreSettingsRepository.kt`, `LocalRepositories.kt` *(lưu JSON cục bộ; Room DB + FTS4 để Phase 2)*.
-- [x] **`:core:llm`:** `AppCheckInitializer.kt`, `RetryPolicy.kt`, `ViviAiGateway.kt` *(Firebase AI Logic primary/fallback + Gemini BYOK + Kilo AI Gateway SSE streaming & retry)*.
+- [x] **`:core:data` (Phase 2):** `Repositories.kt`, `DataStoreSettingsRepository.kt`, `db/ViviDatabase.kt` (Room DB + FTS4 `message_fts`, `session_todos`, `usage_events`), `RoomRepositories.kt` (tự migrate từ JSON Phase 1).
+- [x] **`:core:llm` (Phase 3):** `AppCheckInitializer.kt`, `RetryPolicy.kt`, `AnthropicCompatGateway.kt` (SSE + ảnh base64), `GroqWhisperClient.kt`, `ViviAiGateway.kt` *(đa phương thức ảnh/tài liệu trên Firebase AI Logic, Gemini BYOK, Kilo AI Gateway, OpenAI/Anthropic SSE & `ReasoningDelta`)*.
 - [x] **4 module `:feature:*:api`:** `ChatRoutes.kt`, `LocalModelContract.kt`, `WebContract.kt`, `SettingsRoutes.kt`.
-- [x] **`:feature:chat:impl`:** `ChatContract.kt`, `ChatViewModel.kt`, `ChatHeaderAndEmptyState.kt`, `ChatMessagesAndRichCard.kt`, `ChatComposerAndSheets.kt`, `ChatOverlaySheets.kt`, `ChatRunTipBanner.kt`, `ChatEnhancements.kt`, `ChatStreamPacer.kt`, `ChatRichBlocks.kt`, `ChatAudioHelpers.kt`, `ChatScreen.kt`, `SavedAnswersScreen.kt`.
-- [x] **`:feature:localmodel:impl`:** `LocalModelsViewModel.kt`, `LocalModelsScreen.kt`, `LocalInferenceBridgeImpl.kt` *(Phase 2: C++/JNI `llama.cpp` + WorkManager HF download)*.
-- [x] **`:feature:web:impl`:** `WebAndVoiceViewModel.kt`, `WebAndVoiceSettingsScreen.kt`, `WebGroundingBridgeImpl.kt` *(Phase 2: full `WebFetchTool`/`BrowserReadTool`/WebView)*.
-- [x] **`:feature:settings:impl`:** `SettingsViewModel.kt`, `SettingsScreen.kt`, `ProvidersScreen.kt`, `AppearanceAndLanguageScreen.kt`, `MemoryScreen.kt`, `MemoryMapDialog.kt`, `StatsScreen.kt`.
-- [x] **`:app` shell:** `ViviApplication.kt`, `AppContainer.kt`, `AppDrawer.kt`, `AppNavHost.kt`, cập nhật `MainActivity.kt` (`AppCompatActivity` + `configureAppCheck` + `enableEdgeToEdge`).
-- [x] **Tài liệu kỹ thuật:** Đã tạo & đồng bộ `docs/CODEBASE_MAP.md` và `docs/REFERENCE_AUDIT.md` (kiểm kê trung thực 211 file tham khảo).
+- [x] **`:feature:chat:impl` (Phase 3):** `AttachmentLoader.kt`, `RichArtifactPreview.kt` (WebView offline CSP cho `svg`/`html`/`mermaid`/`latex`), `SavedAnswersScreen.kt`, `WebPreviewSheet.kt`, `MessageQueueCard`, `TaskPlanBanner` (`/plan`, `/goal`, `/remind`), `CompactionBanner` (tự nén & LLM `/compact`), `ContextAndCostDialog` (`/cost`, `/context` kèm ước tính USD), tự lưu trí nhớ (`MemoryAutoExtractor`), đọc sâu web đa bước, fork session, per-turn token/cache/USD metrics, `GroqAudioRecorder`.
+- [x] **`:feature:localmodel:impl` (Phase 3):** `GgufMetadata.kt`, `SafetensorsMetadata.kt`, `HuggingFaceSearchClient.kt`, `GgufDownloadWorker.kt`, `LocalInferenceBridgeImpl.kt`, kiểm tra I/O & RAM trong `LocalModelsScreen.kt`, và scaffold NDK/CMake có guard tại `src/main/cpp/` (`CMakeLists.txt`, `local_bridge_stub.cpp`, `README_NDK.md`).
+- [x] **`:feature:web:impl` (Phase 2):** `WebGroundingBridgeImpl.kt` (keyless DuckDuckGo/Wikipedia/Bing + Tavily/Exa/Brave/Serper + BM25 + SSRF guard + LRU TTL cache + `fetchPage`), `WebAndVoiceViewModel.kt`, `WebAndVoiceSettingsScreen.kt`.
+- [x] **`:feature:settings:impl` (Phase 3):** `SettingsViewModel.kt`, `SettingsScreen.kt`, `ProvidersScreen.kt`, `AppearanceAndLanguageScreen.kt`, `MemoryScreen.kt` (xuất/nhập sao lưu JSON qua SAF), `MemoryMapDialog.kt`, `StatsScreen.kt` (ước tính chi phí USD).
+- [x] **`:app` shell (Phase 3):** `ViviApplication.kt`, `AppContainer.kt` (Room DB + FTS4), `AppDrawer.kt` (tìm kiếm FTS4 + Pin/Fork/Archive/Delete), `AppNavHost.kt`, `MainActivity.kt` (`configureAppCheck`, `ACTION_SEND`, `BiometricPrompt`), `backup_rules.xml`, `data_extraction_rules.xml`, `proguard-rules.pro`, `ViviCoreUnitTest.kt`.
+- [x] **Tài liệu kỹ thuật:** Đã tạo & đồng bộ `docs/CODEBASE_MAP.md` và `docs/REFERENCE_AUDIT.md`.
 - [x] **Ghi chú phát hành:** Đã tạo `ghichuphathanh.md`.
-- [ ] **Phase 2 (Nâng cao):** Room DB + FTS4, `llama.cpp` C++/JNI + KleidiAI/Vulkan, `WorkManager` HuggingFace downloader, full Web/Browser/RichRenderView KaTeX/Mermaid.
+- [x] **Phase 3 (Toàn diện phần Kotlin/Android):** Đa phương thức ảnh/tài liệu, preview artifact/toán/sơ đồ offline, nén ngữ cảnh tự động & `/compact`, `/remind`, sao lưu trí nhớ JSON, ước tính chi phí USD, đọc sâu web, `SafetensorsMetadata`, benchmark I/O & RAM, scaffold NDK/CMake, hardening backup/ProGuard và unit test. *(Lưu ý: Native C++/JNI `libvivi_local.so` cần môi trường có NDK/CMake/`glslc` để biên dịch).*
 
 ---
 

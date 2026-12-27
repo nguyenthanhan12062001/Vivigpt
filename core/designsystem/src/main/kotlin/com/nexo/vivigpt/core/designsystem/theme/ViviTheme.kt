@@ -100,14 +100,21 @@ fun ViviTheme(
             canvasBackground = Color.Black,
             glassEnabled = glassEnabled,
             glassSurface = if (glassEnabled) Color(0xB80E101E) else Color(0xFF121424),
+            glassSurfaceElevated = if (glassEnabled) Color(0xE014172B) else Color(0xFF171A30),
+            assistantCardContainer = if (glassEnabled) Color(0xEB0E101E) else Color(0xFF101322),
+            tableHeaderContainer = Color(0xFF1B1F3B),
         )
         isDark -> DarkGlassTokens.copy(
             glassEnabled = glassEnabled,
             glassSurface = if (glassEnabled) DarkGlassTokens.glassSurface else DarkSurfaceContainer,
+            glassSurfaceElevated = if (glassEnabled) DarkGlassTokens.glassSurfaceElevated else DarkSurfaceContainerHigh,
+            assistantCardContainer = if (glassEnabled) DarkGlassTokens.assistantCardContainer else DarkSurfaceContainer,
         )
         else -> LightGlassTokens.copy(
             glassEnabled = glassEnabled,
             glassSurface = if (glassEnabled) LightGlassTokens.glassSurface else LightSurface,
+            glassSurfaceElevated = if (glassEnabled) LightGlassTokens.glassSurfaceElevated else LightSurfaceContainer,
+            assistantCardContainer = if (glassEnabled) LightGlassTokens.assistantCardContainer else LightSurface,
         )
     }
 

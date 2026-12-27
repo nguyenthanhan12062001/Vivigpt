@@ -25,6 +25,7 @@ internal class ViviVoiceBridge(
     private val onTranscript: (String) -> Unit,
     private val onActiveChange: (Boolean) -> Unit,
     private val onUnavailable: () -> Unit,
+    private val onRmsNormalized: (Float) -> Unit = {},
 ) {
     private var recognizer: SpeechRecognizer? = null
 
@@ -37,7 +38,9 @@ internal class ViviVoiceBridge(
             created.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) = onActiveChange(true)
                 override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onRmsChanged(rmsdB: Float) {
+                    onRmsNormalized(((rmsdB + 2f) / 12f).coerceIn(0f, 1f))
+                }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = onActiveChange(false)
                 override fun onError(error: Int) = onActiveChange(false)
@@ -94,10 +97,12 @@ internal fun rememberViviVoiceBridge(
     onTranscript: (String) -> Unit,
     onActiveChange: (Boolean) -> Unit,
     onUnavailable: () -> Unit,
+    onRmsNormalized: (Float) -> Unit = {},
 ): ViviVoiceBridge {
     val transcriptRef = rememberUpdatedState(onTranscript)
     val activeRef = rememberUpdatedState(onActiveChange)
     val unavailableRef = rememberUpdatedState(onUnavailable)
+    val rmsRef = rememberUpdatedState(onRmsNormalized)
 
     val bridge = remember(context) {
         ViviVoiceBridge(
@@ -105,6 +110,7 @@ internal fun rememberViviVoiceBridge(
             onTranscript = { transcriptRef.value(it) },
             onActiveChange = { activeRef.value(it) },
             onUnavailable = { unavailableRef.value() },
+            onRmsNormalized = { rmsRef.value(it) },
         )
     }
     DisposableEffect(bridge) {
@@ -186,3 +192,65 @@ internal fun resolveUriLabel(context: Context, uri: Uri, fallback: String): Stri
         }
     }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: fallback
 }
+
+@Stable
+internal class GroqAudioRecorder(private val context: Context) {
+    private var recorder: android.media.MediaRecorder? = null
+    private var outputFile: java.io.File? = null
+
+    fun start(): Result<Unit> = runCatching {
+        val file = java.io.File(context.cacheDir, "vivi_whisper_${System.currentTimeMillis()}.m4a")
+        val mr = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            android.media.MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            android.media.MediaRecorder()
+        }
+        mr.apply {
+            setAudioSource(android.media.MediaRecorder.AudioSource.MIC)
+            setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4)
+            setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC)
+            setAudioEncodingBitRate(64_000)
+            setAudioSamplingRate(16_000)
+            setOutputFile(file.absolutePath)
+            prepare()
+            start()
+        }
+        recorder = mr
+        outputFile = file
+    }
+
+    fun stop(): java.io.File? {
+        val mr = recorder
+        recorder = null
+        val file = outputFile
+        outputFile = null
+        runCatching {
+            mr?.stop()
+        }
+        runCatching {
+            mr?.release()
+        }
+        return file?.takeIf { it.exists() && it.length() > 0L }
+    }
+
+    fun amplitudeNormalized(): Float {
+        val mr = recorder ?: return 0f
+        return runCatching { (mr.maxAmplitude.toFloat() / 32_767f).coerceIn(0f, 1f) }.getOrDefault(0f)
+    }
+
+    fun release() {
+        val file = stop()
+        runCatching { file?.delete() }
+    }
+}
+
+@Composable
+internal fun rememberGroqAudioRecorder(context: Context): GroqAudioRecorder {
+    val recorder = remember(context) { GroqAudioRecorder(context.applicationContext) }
+    DisposableEffect(recorder) {
+        onDispose { recorder.release() }
+    }
+    return recorder
+}
+

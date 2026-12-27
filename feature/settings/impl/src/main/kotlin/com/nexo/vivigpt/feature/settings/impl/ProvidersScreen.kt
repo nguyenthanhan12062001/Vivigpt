@@ -1,5 +1,7 @@
 package com.nexo.vivigpt.feature.settings.impl
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -37,6 +39,8 @@ import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -55,6 +59,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +68,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +85,7 @@ import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
 import com.nexo.vivigpt.core.model.DefaultModelCatalog
+import com.nexo.vivigpt.core.model.FallbackTarget
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,11 +99,19 @@ fun ProvidersScreen(
     val settings = state.settings
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
-    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
 
     var byokExpanded by remember { mutableStateOf(true) }
     var keyDraft by remember(settings.geminiByokKey) { mutableStateOf(settings.geminiByokKey) }
     var customDialogOpen by remember { mutableStateOf(false) }
+
+    DisposableEffect(context) {
+        val window = (context as? Activity)?.window
+        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     ViviAmbientBackground {
         Scaffold(
@@ -254,9 +268,10 @@ fun ProvidersScreen(
                                             Button(
                                                 onClick = {
                                                     val candidate = if (keyDraft.isBlank()) {
-                                                        clipboard.getText()?.text.orEmpty().trim().also {
-                                                            keyDraft = it
-                                                        }
+                                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                                        val pasted = cm.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty().trim()
+                                                        keyDraft = pasted
+                                                        pasted
                                                     } else {
                                                         keyDraft.trim()
                                                     }
@@ -445,6 +460,156 @@ fun ProvidersScreen(
                                     Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.size(6.dp))
                                     Text(stringResource(R.string.providers_add_custom))
+                                }
+
+                                if (settings.kiloGatewayEnabled) {
+                                    HorizontalDivider(color = glass.glassBorder.copy(alpha = 0.4f))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Text(
+                                            text = "${stringResource(R.string.model_kilo_live_title)} (${state.kiloCatalogModels.size})",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = scheme.primary,
+                                        )
+                                        IconButton(
+                                            onClick = { viewModel.onEvent(SettingsUiEvent.RefreshKiloCatalog) },
+                                            enabled = !state.isRefreshingKiloCatalog,
+                                            modifier = Modifier.testTag("providers_kilo_refresh"),
+                                        ) {
+                                            if (state.isRefreshingKiloCatalog) {
+                                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                            } else {
+                                                Icon(Icons.Outlined.Refresh, contentDescription = stringResource(R.string.model_kilo_refresh))
+                                            }
+                                        }
+                                    }
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        state.kiloCatalogModels.take(16).forEach { kiloModel ->
+                                            val selected = settings.activeProvider == kiloModel.provider &&
+                                                settings.activeModelId == kiloModel.id
+                                            FilterChip(
+                                                selected = selected,
+                                                onClick = {
+                                                    viewModel.onEvent(SettingsUiEvent.SelectActiveModel(kiloModel.provider, kiloModel.id))
+                                                },
+                                                label = {
+                                                    Text(
+                                                        text = kiloModel.displayName,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
+                                                modifier = Modifier.heightIn(min = 48.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Failover Chain
+                    item {
+                        ViviGlassCard(shape = RoundedCornerShape(24.dp)) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .background(ViviCyan.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = ViviCyan)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.providers_fallback_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.providers_fallback_sub),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                state.fallbackPolicy.targets.forEachIndexed { idx, target ->
+                                    Surface(
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = glass.glassSurfaceElevated,
+                                        border = BorderStroke(1.dp, glass.glassBorder),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = "${idx + 1}. ${target.label.ifBlank { target.modelId }}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                modifier = Modifier.weight(1f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            IconButton(onClick = { viewModel.onEvent(SettingsUiEvent.RemoveFallbackTarget(idx)) }) {
+                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = scheme.error, modifier = Modifier.size(18.dp))
+                                            }
+                                        }
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            viewModel.onEvent(
+                                                SettingsUiEvent.AddFallbackTarget(
+                                                    FallbackTarget(
+                                                        provider = settings.activeProvider,
+                                                        modelId = settings.activeModelId,
+                                                        label = "${settings.activeProvider.name}: ${settings.activeModelId}",
+                                                    ),
+                                                ),
+                                            )
+                                        },
+                                        enabled = state.fallbackPolicy.targets.size < state.fallbackPolicy.maxFallbacks,
+                                        shape = RoundedCornerShape(50),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("add_fallback_button"),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.providers_fallback_add),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (state.fallbackPolicy.targets.isNotEmpty()) {
+                                        TextButton(
+                                            onClick = { viewModel.onEvent(SettingsUiEvent.ClearFallbackTargets) },
+                                            modifier = Modifier.heightIn(min = 48.dp),
+                                        ) {
+                                            Text(stringResource(R.string.providers_fallback_clear))
+                                        }
+                                    }
                                 }
                             }
                         }

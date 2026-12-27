@@ -1,6 +1,7 @@
 package com.nexo.vivigpt.core.data
 
 import android.content.Context
+import com.nexo.vivigpt.core.common.MemoryPolicy
 import com.nexo.vivigpt.core.data.db.MemoryEntity
 import com.nexo.vivigpt.core.data.db.MessageEntity
 import com.nexo.vivigpt.core.data.db.SavedAnswerEntity
@@ -9,6 +10,7 @@ import com.nexo.vivigpt.core.data.db.SessionTodoEntity
 import com.nexo.vivigpt.core.data.db.UsageAggregateRow
 import com.nexo.vivigpt.core.data.db.UsageEventEntity
 import com.nexo.vivigpt.core.data.db.ViviDao
+import com.nexo.vivigpt.core.data.db.WebCacheEntity
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AnswerVersion
 import com.nexo.vivigpt.core.model.ChatMessage
@@ -234,6 +236,14 @@ class RoomChatRepository(
         }
     }
 
+    override suspend fun deleteMessage(sessionId: String, messageId: String) {
+        ensureMigrated()
+        writeMutex.withLock {
+            dao.deleteSavedAnswer(messageId)
+            dao.deleteMessageById(messageId)
+        }
+    }
+
     override suspend fun searchMessages(query: String): List<ChatSessionSummary> {
         ensureMigrated()
         val trimmed = query.trim()
@@ -425,33 +435,31 @@ class RoomMemoryRepository(
     }
 
     override val memories: StateFlow<List<MemoryEntry>> = dao.observeMemories()
-        .map { rows ->
-            rows.map { row ->
-                MemoryEntry(
-                    id = row.id,
-                    content = row.content,
-                    category = runCatching { MemoryCategory.valueOf(row.category) }
-                        .getOrDefault(MemoryCategory.FACT),
-                    isPinned = row.isPinned,
-                    createdAtMs = row.createdAtMs,
-                )
-            }
-        }
+        .map { rows -> rows.map { it.toDomain() } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override suspend fun addMemory(content: String, category: MemoryCategory) {
+    override suspend fun addMemory(content: String, category: MemoryCategory): MemoryEntry? {
         ensureMigrated()
         val trimmed = content.trim()
-        if (trimmed.isEmpty()) return
-        dao.upsertMemory(
-            MemoryEntity(
-                id = UUID.randomUUID().toString(),
-                content = trimmed,
-                category = category.name,
-                isPinned = false,
-                createdAtMs = System.currentTimeMillis(),
-            ),
+        if (trimmed.isEmpty()) return null
+        val current = dao.getAllMemories().map { it.toDomain() }
+        val dup = MemoryPolicy.findDuplicate(trimmed, current)
+        if (dup != null) {
+            dao.incrementMemoryUsage(listOf(dup.id), System.currentTimeMillis())
+            return null
+        }
+        val entry = MemoryEntry(
+            id = UUID.randomUUID().toString(),
+            content = trimmed,
+            category = category,
+            isPinned = false,
+            createdAtMs = System.currentTimeMillis(),
+            useCount = 1,
+            lastUsedAtMs = System.currentTimeMillis(),
+            section = MemoryPolicy.sectionLabel(category),
         )
+        dao.upsertMemory(entry.toEntity())
+        return entry
     }
 
     override suspend fun togglePin(id: String) {
@@ -464,6 +472,54 @@ class RoomMemoryRepository(
         dao.deleteMemory(id)
     }
 
+    override suspend fun recordMemoryUsage(ids: List<String>) {
+        if (ids.isEmpty()) return
+        ensureMigrated()
+        dao.incrementMemoryUsage(ids.distinct(), System.currentTimeMillis())
+    }
+
+    override suspend fun consolidateMemories(): Int {
+        ensureMigrated()
+        val current = dao.getAllMemories().map { it.toDomain() }
+        val outcome = MemoryPolicy.consolidateBySection(current, nowMs = System.currentTimeMillis())
+        if (outcome.createdSummaries.isEmpty()) return 0
+        dao.upsertMemories((outcome.updatedOriginals + outcome.createdSummaries).map { it.toEntity() })
+        return outcome.updatedOriginals.size
+    }
+
+    override suspend fun restoreConsolidatedMemories(): Int {
+        ensureMigrated()
+        val restored = dao.clearAllConsolidatedPointers()
+        dao.deleteSummaryMemories()
+        return restored
+    }
+
+    private fun MemoryEntity.toDomain(): MemoryEntry = MemoryEntry(
+        id = id,
+        content = content,
+        category = runCatching { MemoryCategory.valueOf(category) }.getOrDefault(MemoryCategory.FACT),
+        isPinned = isPinned,
+        createdAtMs = createdAtMs,
+        useCount = useCount,
+        lastUsedAtMs = lastUsedAtMs,
+        consolidatedInto = consolidatedInto,
+        isSummary = isSummary,
+        section = section,
+    )
+
+    private fun MemoryEntry.toEntity(): MemoryEntity = MemoryEntity(
+        id = id,
+        content = content,
+        category = category.name,
+        isPinned = isPinned,
+        createdAtMs = createdAtMs,
+        useCount = useCount,
+        lastUsedAtMs = lastUsedAtMs,
+        consolidatedInto = consolidatedInto,
+        isSummary = isSummary,
+        section = section.ifBlank { MemoryPolicy.sectionLabel(category) },
+    )
+
     private suspend fun ensureMigrated() {
         if (migratedFlag.exists()) return
         migrationMutex.withLock {
@@ -471,17 +527,7 @@ class RoomMemoryRepository(
             if (legacyFile.exists()) {
                 runCatching {
                     val items = roomJson.decodeFromString<List<MemoryEntry>>(legacyFile.readText())
-                    items.forEach { item ->
-                        dao.upsertMemory(
-                            MemoryEntity(
-                                id = item.id,
-                                content = item.content,
-                                category = item.category.name,
-                                isPinned = item.isPinned,
-                                createdAtMs = item.createdAtMs,
-                            ),
-                        )
-                    }
+                    items.forEach { item -> dao.upsertMemory(item.toEntity()) }
                 }
             }
             runCatching { migratedFlag.writeText("1") }
@@ -516,6 +562,8 @@ class RoomUsageRepository(
         inputTokens: Long,
         outputTokens: Long,
         cachedTokens: Long,
+        cacheWriteTokens: Long,
+        cacheReported: Boolean,
         sessionId: String?,
     ) {
         ensureMigrated()
@@ -527,6 +575,8 @@ class RoomUsageRepository(
                 inputTokens = inputTokens.coerceAtLeast(0L),
                 outputTokens = outputTokens.coerceAtLeast(0L),
                 cachedTokens = cachedTokens.coerceAtLeast(0L),
+                cacheWriteTokens = cacheWriteTokens.coerceAtLeast(0L),
+                cacheReported = cacheReported || cachedTokens > 0L || cacheWriteTokens > 0L,
                 createdAtMs = System.currentTimeMillis(),
             ),
         )
@@ -566,6 +616,8 @@ class RoomUsageRepository(
                                     inputTokens = metric.inputTokens,
                                     outputTokens = metric.outputTokens,
                                     cachedTokens = metric.cachedTokens,
+                                    cacheWriteTokens = metric.cacheWriteTokens,
+                                    cacheReported = metric.cachedTokens > 0L || metric.cacheWriteTokens > 0L,
                                     createdAtMs = now,
                                 ),
                             )
@@ -586,5 +638,35 @@ class RoomUsageRepository(
             inputTokens = inputTokens,
             outputTokens = outputTokens,
             cachedTokens = cachedTokens,
+            cacheWriteTokens = cacheWriteTokens,
+            cacheReportedCount = cacheReportedCount,
         )
+}
+
+class RoomWebCacheRepository(
+    private val dao: ViviDao,
+) : WebCacheRepository {
+    override suspend fun getValid(cacheKey: String, nowMs: Long): String? =
+        dao.getValidWebCache(cacheKey, nowMs)?.payloadJson
+
+    override suspend fun put(cacheKey: String, kind: String, payloadJson: String, ttlMs: Long) {
+        val now = System.currentTimeMillis()
+        dao.upsertWebCache(
+            WebCacheEntity(
+                cacheKey = cacheKey,
+                kind = kind,
+                payloadJson = payloadJson,
+                createdAtMs = now,
+                expiresAtMs = now + ttlMs.coerceAtLeast(60_000L),
+            ),
+        )
+    }
+
+    override suspend fun pruneExpired(nowMs: Long) {
+        dao.pruneExpiredWebCache(nowMs)
+    }
+
+    override suspend fun clearAll() {
+        dao.clearWebCache()
+    }
 }

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.nexo.vivigpt.core.model.AiProviderKind
@@ -11,6 +13,7 @@ import com.nexo.vivigpt.core.model.AppLanguage
 import com.nexo.vivigpt.core.model.AppSettingsState
 import com.nexo.vivigpt.core.model.CustomOpenAiEndpoint
 import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.SteeringMode
 import com.nexo.vivigpt.core.model.ThemeMode
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
 import com.nexo.vivigpt.core.model.VoiceEngine
@@ -31,6 +34,16 @@ class DataStoreSettingsRepository(
         val customEndpoints = prefs[KEY_CUSTOM_ENDPOINTS]?.let { raw ->
             runCatching { json.decodeFromString<List<CustomOpenAiEndpoint>>(raw) }.getOrDefault(emptyList())
         }.orEmpty()
+        val searchKeysMap = prefs[KEY_SEARCH_API_KEYS_MAP]?.let { raw ->
+            runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+        }.orEmpty()
+        val activeSearchProvider = prefs[KEY_SEARCH_PROVIDER] ?: "keyless"
+        val legacySearchKey = prefs[KEY_SEARCH_API_KEY].orEmpty()
+        val mergedSearchMap = if (legacySearchKey.isNotBlank() && !searchKeysMap.containsKey(activeSearchProvider)) {
+            searchKeysMap + (activeSearchProvider to legacySearchKey)
+        } else {
+            searchKeysMap
+        }
 
         AppSettingsState(
             themeMode = prefs[KEY_THEME_MODE]?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() } ?: ThemeMode.SYSTEM,
@@ -59,9 +72,22 @@ class DataStoreSettingsRepository(
             ttsRate = prefs[KEY_TTS_RATE] ?: 1.0f,
             memoryEnabled = prefs[KEY_MEMORY_ENABLED] ?: true,
             biometricLockEnabled = prefs[KEY_BIOMETRIC_LOCK] ?: false,
+            biometricRelockMinutes = prefs[KEY_BIOMETRIC_RELOCK_MINUTES] ?: 5,
             personalizationId = prefs[KEY_PERSONALIZATION] ?: "default",
-            searchProvider = prefs[KEY_SEARCH_PROVIDER] ?: "keyless",
-            searchApiKey = prefs[KEY_SEARCH_API_KEY].orEmpty(),
+            searchProvider = activeSearchProvider,
+            searchApiKey = mergedSearchMap[activeSearchProvider] ?: legacySearchKey,
+            searchApiKeysByProvider = mergedSearchMap,
+            kiloCatalogJson = prefs[KEY_KILO_CATALOG_JSON] ?: "[]",
+            kiloCatalogUpdatedAtMs = prefs[KEY_KILO_CATALOG_UPDATED_AT] ?: 0L,
+            modelsDevJson = prefs[KEY_MODELS_DEV_JSON] ?: "{}",
+            modelsDevUpdatedAtMs = prefs[KEY_MODELS_DEV_UPDATED_AT] ?: 0L,
+            modelVisibilityJson = prefs[KEY_MODEL_VISIBILITY_JSON] ?: "{}",
+            fallbackPolicyJson = prefs[KEY_FALLBACK_POLICY_JSON] ?: "{}",
+            steeringMode = prefs[KEY_STEERING_MODE]?.let { runCatching { SteeringMode.valueOf(it) }.getOrNull() }
+                ?: SteeringMode.AFTER_TASK,
+            autoCompactTokens = prefs[KEY_AUTO_COMPACT_TOKENS] ?: 0,
+            chatAgentsJson = prefs[KEY_CHAT_AGENTS_JSON] ?: "[]",
+            activeAgentId = prefs[KEY_ACTIVE_AGENT_ID].orEmpty(),
         )
     }
 
@@ -150,11 +176,40 @@ class DataStoreSettingsRepository(
     }
 
     override suspend fun setSearchProvider(providerId: String) {
-        context.viviSettingsDataStore.edit { it[KEY_SEARCH_PROVIDER] = providerId }
+        context.viviSettingsDataStore.edit { prefs ->
+            prefs[KEY_SEARCH_PROVIDER] = providerId
+            val map = prefs[KEY_SEARCH_API_KEYS_MAP]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+            }.orEmpty()
+            prefs[KEY_SEARCH_API_KEY] = map[providerId].orEmpty()
+        }
     }
 
     override suspend fun setSearchApiKey(key: String) {
-        context.viviSettingsDataStore.edit { it[KEY_SEARCH_API_KEY] = key.trim() }
+        context.viviSettingsDataStore.edit { prefs ->
+            val trimmed = key.trim()
+            val providerId = prefs[KEY_SEARCH_PROVIDER] ?: "keyless"
+            val map = prefs[KEY_SEARCH_API_KEYS_MAP]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+            }.orEmpty().toMutableMap()
+            if (trimmed.isEmpty()) map.remove(providerId) else map[providerId] = trimmed
+            prefs[KEY_SEARCH_API_KEY] = trimmed
+            prefs[KEY_SEARCH_API_KEYS_MAP] = json.encodeToString(map)
+        }
+    }
+
+    override suspend fun setSearchApiKeyForProvider(providerId: String, key: String) {
+        context.viviSettingsDataStore.edit { prefs ->
+            val trimmed = key.trim()
+            val map = prefs[KEY_SEARCH_API_KEYS_MAP]?.let { raw ->
+                runCatching { json.decodeFromString<Map<String, String>>(raw) }.getOrDefault(emptyMap())
+            }.orEmpty().toMutableMap()
+            if (trimmed.isEmpty()) map.remove(providerId) else map[providerId] = trimmed
+            prefs[KEY_SEARCH_API_KEYS_MAP] = json.encodeToString(map)
+            if ((prefs[KEY_SEARCH_PROVIDER] ?: "keyless") == providerId) {
+                prefs[KEY_SEARCH_API_KEY] = trimmed
+            }
+        }
     }
 
     override suspend fun setVoiceEngine(engine: VoiceEngine) {
@@ -177,8 +232,50 @@ class DataStoreSettingsRepository(
         context.viviSettingsDataStore.edit { it[KEY_BIOMETRIC_LOCK] = enabled }
     }
 
+    override suspend fun setBiometricRelockMinutes(minutes: Int) {
+        context.viviSettingsDataStore.edit { it[KEY_BIOMETRIC_RELOCK_MINUTES] = minutes.coerceIn(0, 120) }
+    }
+
     override suspend fun setPersonalizationId(id: String) {
         context.viviSettingsDataStore.edit { it[KEY_PERSONALIZATION] = id }
+    }
+
+    override suspend fun setKiloCatalogCache(catalogJson: String, updatedAtMs: Long) {
+        context.viviSettingsDataStore.edit {
+            it[KEY_KILO_CATALOG_JSON] = catalogJson
+            it[KEY_KILO_CATALOG_UPDATED_AT] = updatedAtMs
+        }
+    }
+
+    override suspend fun setModelsDevCache(modelsDevJson: String, updatedAtMs: Long) {
+        context.viviSettingsDataStore.edit {
+            it[KEY_MODELS_DEV_JSON] = modelsDevJson
+            it[KEY_MODELS_DEV_UPDATED_AT] = updatedAtMs
+        }
+    }
+
+    override suspend fun setModelVisibilityJson(json: String) {
+        context.viviSettingsDataStore.edit { it[KEY_MODEL_VISIBILITY_JSON] = json }
+    }
+
+    override suspend fun setFallbackPolicyJson(json: String) {
+        context.viviSettingsDataStore.edit { it[KEY_FALLBACK_POLICY_JSON] = json }
+    }
+
+    override suspend fun setSteeringMode(mode: SteeringMode) {
+        context.viviSettingsDataStore.edit { it[KEY_STEERING_MODE] = mode.name }
+    }
+
+    override suspend fun setAutoCompactTokens(tokens: Int) {
+        context.viviSettingsDataStore.edit { it[KEY_AUTO_COMPACT_TOKENS] = tokens.coerceAtLeast(0) }
+    }
+
+    override suspend fun setChatAgentsJson(json: String) {
+        context.viviSettingsDataStore.edit { it[KEY_CHAT_AGENTS_JSON] = json }
+    }
+
+    override suspend fun setActiveAgentId(agentId: String) {
+        context.viviSettingsDataStore.edit { it[KEY_ACTIVE_AGENT_ID] = agentId }
     }
 
     private companion object {
@@ -201,11 +298,23 @@ class DataStoreSettingsRepository(
         val KEY_OFFLINE_WEB_CHAT_TOGGLE = booleanPreferencesKey("offline_web_chat_toggle")
         val KEY_SEARCH_PROVIDER = stringPreferencesKey("search_provider")
         val KEY_SEARCH_API_KEY = stringPreferencesKey("search_api_key")
+        val KEY_SEARCH_API_KEYS_MAP = stringPreferencesKey("search_api_keys_map")
         val KEY_VOICE_ENGINE = stringPreferencesKey("voice_engine")
         val KEY_GROQ_KEY = stringPreferencesKey("groq_key")
         val KEY_TTS_RATE = floatPreferencesKey("tts_rate")
         val KEY_MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
         val KEY_BIOMETRIC_LOCK = booleanPreferencesKey("biometric_lock")
+        val KEY_BIOMETRIC_RELOCK_MINUTES = intPreferencesKey("biometric_relock_minutes")
         val KEY_PERSONALIZATION = stringPreferencesKey("personalization_id")
+        val KEY_KILO_CATALOG_JSON = stringPreferencesKey("kilo_catalog_json")
+        val KEY_KILO_CATALOG_UPDATED_AT = longPreferencesKey("kilo_catalog_updated_at")
+        val KEY_MODELS_DEV_JSON = stringPreferencesKey("models_dev_json")
+        val KEY_MODELS_DEV_UPDATED_AT = longPreferencesKey("models_dev_updated_at")
+        val KEY_MODEL_VISIBILITY_JSON = stringPreferencesKey("model_visibility_json")
+        val KEY_FALLBACK_POLICY_JSON = stringPreferencesKey("fallback_policy_json")
+        val KEY_STEERING_MODE = stringPreferencesKey("steering_mode")
+        val KEY_AUTO_COMPACT_TOKENS = intPreferencesKey("auto_compact_tokens")
+        val KEY_CHAT_AGENTS_JSON = stringPreferencesKey("chat_agents_json")
+        val KEY_ACTIVE_AGENT_ID = stringPreferencesKey("active_agent_id")
     }
 }

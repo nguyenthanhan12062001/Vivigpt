@@ -62,8 +62,12 @@ fun ViviNavHost(
         }
 
         composable<LocalModelsRoute> {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
             val localVm: LocalModelsViewModel = viewModel(
-                factory = LocalModelsViewModel.factory(container.localModelRepository),
+                factory = LocalModelsViewModel.factory(
+                    localModelRepository = container.localModelRepository,
+                    appContext = ctx.applicationContext,
+                ),
             )
             LocalModelsScreen(
                 viewModel = localVm,
@@ -73,7 +77,10 @@ fun ViviNavHost(
 
         composable<WebVoiceSettingsRoute> {
             val webVm: WebAndVoiceViewModel = viewModel(
-                factory = WebAndVoiceViewModel.factory(container.settingsRepository),
+                factory = WebAndVoiceViewModel.factory(
+                    settingsRepository = container.settingsRepository,
+                    webGroundingBridge = container.webGroundingBridge,
+                ),
             )
             WebAndVoiceSettingsScreen(
                 viewModel = webVm,

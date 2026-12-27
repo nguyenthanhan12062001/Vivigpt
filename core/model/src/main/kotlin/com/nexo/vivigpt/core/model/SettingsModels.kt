@@ -31,6 +31,7 @@ data class CustomOpenAiEndpoint(
     val apiKey: String,
     val modelId: String,
     val isAnthropic: Boolean = false,
+    val useResponsesApi: Boolean = false,
 )
 
 @Serializable
@@ -57,9 +58,21 @@ data class AppSettingsState(
     val ttsRate: Float = 1.0f,
     val memoryEnabled: Boolean = true,
     val biometricLockEnabled: Boolean = false,
+    val biometricRelockMinutes: Int = 5,
     val personalizationId: String = "default",
     val searchProvider: String = "keyless",
     val searchApiKey: String = "",
+    val searchApiKeysByProvider: Map<String, String> = emptyMap(),
+    val kiloCatalogJson: String = "[]",
+    val kiloCatalogUpdatedAtMs: Long = 0L,
+    val modelsDevJson: String = "{}",
+    val modelsDevUpdatedAtMs: Long = 0L,
+    val modelVisibilityJson: String = "{}",
+    val fallbackPolicyJson: String = "{}",
+    val steeringMode: SteeringMode = SteeringMode.AFTER_TASK,
+    val autoCompactTokens: Int = 0,
+    val chatAgentsJson: String = "[]",
+    val activeAgentId: String = "",
 )
 
 @Serializable
@@ -134,6 +147,11 @@ data class MemoryEntry(
     val category: MemoryCategory,
     val isPinned: Boolean = false,
     val createdAtMs: Long = 0L,
+    val useCount: Int = 0,
+    val lastUsedAtMs: Long = 0L,
+    val consolidatedInto: String? = null,
+    val isSummary: Boolean = false,
+    val section: String = "",
 )
 
 @Serializable
@@ -152,4 +170,6 @@ data class ProviderUsageMetric(
     val inputTokens: Long,
     val outputTokens: Long,
     val cachedTokens: Long,
+    val cacheWriteTokens: Long = 0L,
+    val cacheReportedCount: Long = 0L,
 )

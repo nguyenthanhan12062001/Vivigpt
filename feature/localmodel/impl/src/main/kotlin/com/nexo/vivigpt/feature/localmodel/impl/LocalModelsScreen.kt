@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -42,8 +43,10 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,7 +63,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -78,9 +84,16 @@ import com.nexo.vivigpt.core.designsystem.components.ViviGlassCard
 import com.nexo.vivigpt.core.designsystem.components.ViviSubScreenTopBar
 import com.nexo.vivigpt.core.designsystem.components.ViviSwipeSnackbarHost
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import com.nexo.vivigpt.core.model.HuggingFaceModelCandidate
 import com.nexo.vivigpt.core.model.LocalEngineSettings
 import com.nexo.vivigpt.core.model.LocalModelDownloadState
 import com.nexo.vivigpt.core.model.LocalModelSpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -102,7 +115,14 @@ fun LocalModelsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
+    var benchmarkRunning by remember { mutableStateOf(false) }
+    var benchmarkResult by remember { mutableStateOf<String?>(null) }
     val importedTemplate = stringResource(R.string.local_imported_toast)
+    val invalidTemplate = stringResource(R.string.local_gguf_invalid)
+    val cancelLabel = stringResource(R.string.local_cancel_download)
+    val benchmarkTemplate = stringResource(R.string.local_benchmark_result)
+    val safetensorsHint = stringResource(R.string.local_safetensors_hint)
 
     val ramQuota = remember(context) { readRamQuota(context) }
     val storageQuota = remember { readStorageQuota() }
@@ -111,14 +131,31 @@ fun LocalModelsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
             val (label, byteSize) = queryFileMeta(context, uri)
-            viewModel.onEvent(
-                LocalModelsUiEvent.ImportGguf(
-                    name = label,
-                    path = uri.toString(),
-                    sizeBytes = byteSize,
-                ),
-            )
+            if (label.endsWith(".safetensors", ignoreCase = true)) {
+                coroutineScope.launch {
+                    val info = withContext(Dispatchers.IO) {
+                        SafetensorsMetadata.inspectUri(context, uri)
+                    }
+                    snackbarHostState.showSnackbar("$safetensorsHint: ${info.summary()}")
+                }
+            } else {
+                val inspection = GgufMetadata.inspectUri(context, uri)
+                viewModel.onEvent(
+                    LocalModelsUiEvent.ImportGguf(
+                        name = label,
+                        path = uri.toString(),
+                        sizeBytes = byteSize,
+                        inspection = inspection,
+                    ),
+                )
+            }
         }
     }
 
@@ -126,7 +163,15 @@ fun LocalModelsScreen(
         viewModel.effects.collect { effect ->
             when (effect) {
                 is LocalModelsEffect.ModelImported -> {
-                    snackbarHostState.showSnackbar(String.format(importedTemplate, effect.name))
+                    val msg = if (effect.inspection != null && !effect.inspection.valid) {
+                        String.format(invalidTemplate, effect.inspection.error ?: "invalid header")
+                    } else {
+                        String.format(importedTemplate, effect.name)
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+                is LocalModelsEffect.ShowError -> {
+                    snackbarHostState.showSnackbar(effect.message)
                 }
             }
         }
@@ -194,11 +239,35 @@ fun LocalModelsScreen(
                     }
 
                     item {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
+                        IoAndRamBenchmarkCard(
+                            running = benchmarkRunning,
+                            result = benchmarkResult,
+                            onRun = {
+                                if (!benchmarkRunning) {
+                                    benchmarkRunning = true
+                                    coroutineScope.launch {
+                                        val readyPath = state.models
+                                            .firstOrNull { it.state == LocalModelDownloadState.READY && !it.localFilePath.isNullOrBlank() }
+                                            ?.localFilePath
+                                        val metrics = withContext(Dispatchers.IO) {
+                                            runIoAndRamCheck(context, readyPath)
+                                        }
+                                        benchmarkResult = String.format(
+                                            Locale.US,
+                                            benchmarkTemplate,
+                                            metrics.readMbPerSec,
+                                            metrics.freeRamGb,
+                                            metrics.nativeStatus,
+                                        )
+                                        benchmarkRunning = false
+                                    }
+                                }
+                            },
+                        )
+                    }
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = state.searchQuery,
                                 onValueChange = { viewModel.onEvent(LocalModelsUiEvent.SearchQueryChanged(it)) },
@@ -213,25 +282,94 @@ fun LocalModelsScreen(
                                 singleLine = true,
                                 shape = RoundedCornerShape(18.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .fillMaxWidth()
                                     .testTag("local_search_input"),
                             )
-                            Button(
-                                onClick = { ggufPicker.launch(arrayOf("*/*")) },
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier
-                                    .height(56.dp)
-                                    .testTag("local_import_gguf_button"),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.FolderOpen,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.size(6.dp))
+                                OutlinedButton(
+                                    onClick = { viewModel.onEvent(LocalModelsUiEvent.SearchHuggingFace) },
+                                    enabled = !state.isSearchingHf,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("local_hf_search_button"),
+                                ) {
+                                    if (state.isSearchingHf) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Search,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        text = stringResource(
+                                            if (state.isSearchingHf) R.string.local_hf_searching
+                                            else R.string.local_hf_search_action,
+                                        ),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Button(
+                                    onClick = { ggufPicker.launch(arrayOf("*/*")) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                        .testTag("local_import_gguf_button"),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.FolderOpen,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.local_import_gguf),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (state.hfSearched) {
+                        item {
+                            Text(
+                                text = stringResource(R.string.local_hf_results_title),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
+                        if (!state.isSearchingHf && state.hfResults.isEmpty()) {
+                            item {
                                 Text(
-                                    text = stringResource(R.string.local_import_gguf),
-                                    maxLines = 1,
+                                    text = state.hfError ?: stringResource(R.string.local_hf_no_results),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            items(
+                                items = state.hfResults,
+                                key = { "hf_${it.repoId}_${it.fileName}" },
+                            ) { candidate ->
+                                HfCandidateCard(
+                                    candidate = candidate,
+                                    onAddAndDownload = {
+                                        viewModel.onEvent(LocalModelsUiEvent.AddAndDownloadCandidate(candidate))
+                                    },
                                 )
                             }
                         }
@@ -243,8 +381,12 @@ fun LocalModelsScreen(
                     ) { spec ->
                         LocalModelRowCard(
                             spec = spec,
+                            cancelLabel = cancelLabel,
                             onToggleDownload = {
                                 viewModel.onEvent(LocalModelsUiEvent.ToggleDownload(spec.id))
+                            },
+                            onCancelDownload = {
+                                viewModel.onEvent(LocalModelsUiEvent.CancelDownload(spec.id))
                             },
                             onRemove = {
                                 viewModel.onEvent(LocalModelsUiEvent.RemoveModel(spec.id))
@@ -335,7 +477,7 @@ private fun PhaseTwoBanner() {
                 modifier = Modifier.size(20.dp),
             )
             Text(
-                text = stringResource(R.string.local_phase2_notice),
+                text = stringResource(R.string.local_engine_runtime_notice),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurface,
             )
@@ -344,9 +486,68 @@ private fun PhaseTwoBanner() {
 }
 
 @Composable
+private fun HfCandidateCard(
+    candidate: HuggingFaceModelCandidate,
+    onAddAndDownload: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val sizeGb = if (candidate.sizeBytes > 0L) {
+        String.format(Locale.US, "%.2f GB", candidate.sizeBytes / (1024f * 1024f * 1024f))
+    } else {
+        "GGUF"
+    }
+    ViviGlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("hf_candidate_${candidate.repoId.replace('/', '_')}"),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = candidate.repoId,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${candidate.fileName} · $sizeGb · ↓${candidate.downloads}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Button(
+                onClick = onAddAndDownload,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.size(4.dp))
+                Text(
+                    text = stringResource(R.string.local_hf_add_download),
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun LocalModelRowCard(
     spec: LocalModelSpec,
+    cancelLabel: String,
     onToggleDownload: () -> Unit,
+    onCancelDownload: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -392,6 +593,30 @@ private fun LocalModelRowCard(
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                     )
+                    if (spec.ggufVersion > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(top = 2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Verified,
+                                contentDescription = null,
+                                tint = glass.success,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = stringResource(
+                                    R.string.local_gguf_verified,
+                                    spec.ggufVersion,
+                                    spec.architecture.ifBlank { "gguf" },
+                                    spec.tensorCount,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = glass.success,
+                            )
+                        }
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(50),
@@ -419,6 +644,18 @@ private fun LocalModelRowCard(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                if (spec.state == LocalModelDownloadState.DOWNLOADING || spec.state == LocalModelDownloadState.PAUSED) {
+                    IconButton(
+                        onClick = onCancelDownload,
+                        modifier = Modifier.testTag("local_model_cancel_${spec.id}"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Close,
+                            contentDescription = cancelLabel,
+                            tint = scheme.onSurfaceVariant,
+                        )
+                    }
+                }
                 if (spec.state != LocalModelDownloadState.READY) {
                     IconButton(
                         onClick = onToggleDownload,
@@ -570,6 +807,132 @@ private fun readStorageQuota(): HardwareQuota {
         val free = stat.availableBytes.toFloat() / (1024f * 1024f * 1024f)
         HardwareQuota(usedGb = (total - free).coerceAtLeast(0f), totalGb = total)
     }.getOrDefault(HardwareQuota(0f, 0f))
+}
+
+private data class BenchmarkMetrics(
+    val readMbPerSec: Double,
+    val freeRamGb: Double,
+    val nativeStatus: String,
+)
+
+@Composable
+private fun IoAndRamBenchmarkCard(
+    running: Boolean,
+    result: String?,
+    onRun: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    ViviGlassCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("local_benchmark_card"),
+        shape = RoundedCornerShape(20.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Speed,
+                    contentDescription = null,
+                    tint = scheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+                OutlinedButton(
+                    onClick = onRun,
+                    enabled = !running,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("local_benchmark_button"),
+                ) {
+                    if (running) {
+                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(stringResource(R.string.local_benchmark_button))
+                }
+            }
+            if (!result.isNullOrBlank()) {
+                Text(
+                    text = result,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurface,
+                    modifier = Modifier.testTag("local_benchmark_result"),
+                )
+            }
+        }
+    }
+}
+
+private fun runIoAndRamCheck(context: Context, readyFilePath: String?): BenchmarkMetrics {
+    val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+    val memInfo = ActivityManager.MemoryInfo()
+    am?.getMemoryInfo(memInfo)
+    val freeRamGb = memInfo.availMem / (1024.0 * 1024.0 * 1024.0)
+
+    val nativeLoaded = runCatching {
+        System.loadLibrary("vivi_local")
+        true
+    }.getOrDefault(false)
+    val nativeStatus = if (nativeLoaded) "libvivi_local.so ready" else "No NDK .so"
+
+    val chunk = ByteArray(256 * 1024)
+    val targetFile = readyFilePath
+        ?.takeIf { !it.startsWith("content://") }
+        ?.let { File(it) }
+        ?.takeIf { it.exists() && it.isFile && it.length() > 0L }
+
+    var bytesRead = 0L
+    val startNs = System.nanoTime()
+    if (targetFile != null) {
+        val maxBytes = 16L * 1024L * 1024L
+        runCatching {
+            targetFile.inputStream().buffered(chunk.size).use { input ->
+                while (bytesRead < maxBytes) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    bytesRead += read
+                }
+            }
+        }
+    } else {
+        // Measure local cache storage sequential read throughput cleanly with a temporary 8 MB file.
+        val probe = File(context.cacheDir, "vivi_io_probe.tmp")
+        runCatching {
+            probe.outputStream().use { out ->
+                repeat(32) { out.write(chunk) }
+            }
+            val readStart = System.nanoTime()
+            probe.inputStream().buffered(chunk.size).use { input ->
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read <= 0) break
+                    bytesRead += read
+                }
+            }
+            val elapsedSec = ((System.nanoTime() - readStart).coerceAtLeast(1L)) / 1_000_000_000.0
+            probe.delete()
+            return BenchmarkMetrics(
+                readMbPerSec = (bytesRead / (1024.0 * 1024.0)) / elapsedSec,
+                freeRamGb = freeRamGb,
+                nativeStatus = nativeStatus,
+            )
+        }
+        probe.delete()
+    }
+    val elapsedSec = ((System.nanoTime() - startNs).coerceAtLeast(1L)) / 1_000_000_000.0
+    val mbPerSec = if (bytesRead > 0L) (bytesRead / (1024.0 * 1024.0)) / elapsedSec else 0.0
+    return BenchmarkMetrics(
+        readMbPerSec = mbPerSec,
+        freeRamGb = freeRamGb,
+        nativeStatus = nativeStatus,
+    )
 }
 
 private fun queryFileMeta(context: Context, uri: Uri): Pair<String, Long> {

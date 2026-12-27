@@ -1,12 +1,13 @@
 package com.nexo.vivigpt.core.llm
 
+import com.nexo.vivigpt.core.common.RetryAfterParser
 import java.io.IOException
 import javax.net.ssl.SSLException
 import kotlin.random.Random
 
 /**
  * Classifies transient HTTP / network failures vs permanent configuration or
- * TLS errors, and computes bounded jittered backoff delays.
+ * TLS errors, and computes bounded jittered backoff delays honoring RFC-1123 and JSON Retry-After.
  */
 internal object LlmRetryPolicy {
     const val MAX_STANDARD_RETRIES = 2
@@ -24,7 +25,6 @@ internal object LlmRetryPolicy {
         if (statusCode != null) return isRetryableStatus(statusCode)
         var cursor = cause
         while (cursor != null) {
-            // Certificate / TLS trust failures will not succeed on immediate retry.
             if (cursor is SSLException) return false
             if (cursor is IOException) return true
             cursor = cursor.cause
@@ -45,7 +45,9 @@ internal object LlmRetryPolicy {
         }
         val jitter = (base * 0.25 * (Random.nextDouble() * 2.0 - 1.0)).toLong()
         val planned = (base + jitter).coerceAtLeast(400L)
-        val headerMs = retryAfterHeaderSec?.takeIf { it in 1L..20L }?.times(1_000L) ?: 0L
-        return maxOf(planned, headerMs)
+        return maxOf(
+            planned,
+            RetryAfterParser.clampDelayMs(retryAfterHeaderSec?.toInt(), 0L),
+        )
     }
 }

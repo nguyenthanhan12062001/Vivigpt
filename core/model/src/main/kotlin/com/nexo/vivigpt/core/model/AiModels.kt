@@ -19,6 +19,8 @@ enum class ThinkingLevelOption(val label: String) {
     LOW("Low"),
     MEDIUM("Medium"),
     HIGH("High"),
+    XHIGH("XHigh"),
+    MAX("Max"),
 }
 
 @Serializable
@@ -29,6 +31,20 @@ enum class SearchDepth {
     DEEP,
     DEEP_RESEARCH,
     MAX_RESEARCH,
+}
+
+@Serializable
+enum class ModelFilterTab {
+    ALL,
+    STARRED,
+    RECENT,
+    THINKING,
+}
+
+@Serializable
+enum class SteeringMode {
+    AH_AUTO,
+    AFTER_TASK,
 }
 
 @Serializable
@@ -47,6 +63,75 @@ data class ModelOption(
     val supportsTools: Boolean = true,
     val supportsImages: Boolean = true,
     val isOffline: Boolean = false,
+    val contextLength: Int = 128_000,
+)
+
+@Serializable
+data class CatalogModelInfo(
+    val id: String,
+    val displayName: String,
+    val provider: AiProviderKind = AiProviderKind.KILO_GATEWAY,
+    val isFree: Boolean = true,
+    val supportsTools: Boolean = true,
+    val supportsVision: Boolean = false,
+    val supportsThinking: Boolean = false,
+    val supportedThinkingLevels: List<ThinkingLevelOption> = emptyList(),
+    val defaultThinkingLevel: ThinkingLevelOption = ThinkingLevelOption.OFF,
+    val contextLength: Int = 128_000,
+    val inputUsdPerM: Double? = null,
+    val outputUsdPerM: Double? = null,
+    val cachedInputUsdPerM: Double? = null,
+    val cacheWriteUsdPerM: Double? = null,
+    val description: String = "",
+) {
+    fun toModelOption(badgeOverride: String? = null): ModelOption = ModelOption(
+        id = id,
+        displayName = displayName,
+        provider = provider,
+        badgeText = badgeOverride ?: if (isFree) "Free" else "Live",
+        supportsThinking = supportsThinking,
+        supportedThinkingLevels = if (supportsThinking) {
+            supportedThinkingLevels.ifEmpty {
+                listOf(ThinkingLevelOption.LOW, ThinkingLevelOption.MEDIUM, ThinkingLevelOption.HIGH)
+            }
+        } else {
+            emptyList()
+        },
+        defaultThinkingLevel = if (supportsThinking) defaultThinkingLevel else ThinkingLevelOption.OFF,
+        supportsTools = supportsTools,
+        supportsImages = supportsVision,
+        isOffline = false,
+        contextLength = contextLength,
+    )
+}
+
+@Serializable
+data class ModelVisibilityPrefs(
+    val starredIds: Set<String> = emptySet(),
+    val hiddenIds: Set<String> = emptySet(),
+    val recentIds: List<String> = emptyList(),
+)
+
+@Serializable
+data class FallbackTarget(
+    val provider: AiProviderKind,
+    val modelId: String,
+    val label: String = "",
+)
+
+@Serializable
+data class FallbackPolicy(
+    val enabled: Boolean = true,
+    val maxFallbacks: Int = 4,
+    val targets: List<FallbackTarget> = emptyList(),
+)
+
+@Serializable
+data class HarnessRateLimitInfo(
+    val modelId: String,
+    val isQuotaExhausted: Boolean,
+    val retryAfterSeconds: Int? = null,
+    val detail: String = "",
 )
 
 object DefaultModelCatalog {
@@ -61,6 +146,7 @@ object DefaultModelCatalog {
             ThinkingLevelOption.HIGH,
         ),
         defaultThinkingLevel = ThinkingLevelOption.LOW,
+        contextLength = 1_000_000,
     )
 
     val geminiFreeFallback = ModelOption(
@@ -75,6 +161,7 @@ object DefaultModelCatalog {
             ThinkingLevelOption.HIGH,
         ),
         defaultThinkingLevel = ThinkingLevelOption.MINIMAL,
+        contextLength = 1_000_000,
     )
 
     val geminiByokModels = listOf(
@@ -83,12 +170,14 @@ object DefaultModelCatalog {
             displayName = "Gemini 4 Hydrogen",
             provider = AiProviderKind.GEMINI_BYOK,
             badgeText = "BYOK",
+            contextLength = 1_000_000,
         ),
         ModelOption(
             id = "gemini-helium",
             displayName = "Gemini Helium",
             provider = AiProviderKind.GEMINI_BYOK,
             badgeText = "BYOK",
+            contextLength = 1_000_000,
         ),
         ModelOption(
             id = "gemini-3.5-flash-lite",
@@ -102,6 +191,7 @@ object DefaultModelCatalog {
                 ThinkingLevelOption.HIGH,
             ),
             defaultThinkingLevel = ThinkingLevelOption.MINIMAL,
+            contextLength = 1_000_000,
         ),
     )
 
@@ -114,6 +204,45 @@ object DefaultModelCatalog {
         supportedThinkingLevels = emptyList(),
         defaultThinkingLevel = ThinkingLevelOption.OFF,
         supportsImages = false,
+        contextLength = 200_000,
+    )
+
+    val pollinationsFast = ModelOption(
+        id = "openai-fast",
+        displayName = "Pollinations GPT-4o Mini",
+        provider = AiProviderKind.KILO_GATEWAY,
+        badgeText = "Free",
+        supportsThinking = false,
+        supportedThinkingLevels = emptyList(),
+        defaultThinkingLevel = ThinkingLevelOption.OFF,
+        supportsTools = true,
+        supportsImages = false,
+        contextLength = 128_000,
+    )
+
+    val kiloBuiltInFreeCatalog: List<CatalogModelInfo> = listOf(
+        CatalogModelInfo(
+            id = "kilo-auto/free",
+            displayName = "Kilo Auto",
+            provider = AiProviderKind.KILO_GATEWAY,
+            isFree = true,
+            supportsTools = true,
+            supportsVision = false,
+            supportsThinking = false,
+            contextLength = 200_000,
+            description = "Kilo automatic free router",
+        ),
+        CatalogModelInfo(
+            id = "openai-fast",
+            displayName = "Pollinations GPT-4o Mini",
+            provider = AiProviderKind.KILO_GATEWAY,
+            isFree = true,
+            supportsTools = true,
+            supportsVision = false,
+            supportsThinking = false,
+            contextLength = 128_000,
+            description = "Keyless Pollinations fast endpoint",
+        ),
     )
 
     val offlineQwen4B = ModelOption(
@@ -127,9 +256,34 @@ object DefaultModelCatalog {
         supportsTools = true,
         supportsImages = false,
         isOffline = true,
+        contextLength = 4_096,
     )
 
     val defaultModel: ModelOption = geminiFreePrimary
+
+    fun buildModelOption(
+        id: String,
+        displayName: String = id.substringAfterLast('/'),
+        provider: AiProviderKind = AiProviderKind.KILO_GATEWAY,
+        supportsThinking: Boolean = false,
+        supportsImages: Boolean = false,
+        contextLength: Int = 128_000,
+    ): ModelOption = ModelOption(
+        id = id,
+        displayName = displayName,
+        provider = provider,
+        badgeText = if (provider == AiProviderKind.KILO_GATEWAY || provider == AiProviderKind.GEMINI_FREE_FIREBASE) "Free" else "Custom",
+        supportsThinking = supportsThinking,
+        supportedThinkingLevels = if (supportsThinking) {
+            listOf(ThinkingLevelOption.LOW, ThinkingLevelOption.MEDIUM, ThinkingLevelOption.HIGH)
+        } else {
+            emptyList()
+        },
+        defaultThinkingLevel = if (supportsThinking) ThinkingLevelOption.MEDIUM else ThinkingLevelOption.OFF,
+        supportsTools = true,
+        supportsImages = supportsImages,
+        contextLength = contextLength,
+    )
 }
 
 @Serializable
@@ -138,7 +292,11 @@ enum class SearchProviderKind(val id: String, val displayName: String) {
     TAVILY("tavily", "Tavily"),
     BRAVE("brave", "Brave Search"),
     SERPER("serper", "Serper (Google)"),
+    SERPAPI("serpapi", "SerpAPI"),
     EXA("exa", "Exa AI"),
+    JINA("jina", "Jina Search"),
+    FIRECRAWL("firecrawl", "Firecrawl"),
+    PERPLEXITY("perplexity", "Perplexity Sonar"),
     ;
 
     companion object {
@@ -146,4 +304,3 @@ enum class SearchProviderKind(val id: String, val displayName: String) {
             entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: KEYLESS
     }
 }
-

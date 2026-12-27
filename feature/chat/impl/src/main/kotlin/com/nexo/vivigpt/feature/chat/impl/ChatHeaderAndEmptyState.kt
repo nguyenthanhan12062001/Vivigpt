@@ -1,9 +1,12 @@
 package com.nexo.vivigpt.feature.chat.impl
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,20 +47,24 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Compress
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DataSaverOn
+import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lightbulb
+import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -64,6 +72,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,7 +115,6 @@ internal fun ViviChatHeader(
     state: ChatUiState,
     onOpenDrawer: () -> Unit,
     onEvent: (ChatUiEvent) -> Unit,
-    onCopyConversation: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = LocalViviGlass.current
@@ -169,7 +177,7 @@ internal fun ViviChatHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false),
                 )
-                if (state.settings.activeProvider != AiProviderKind.KILO_GATEWAY) {
+                if (state.settings.activeProvider != AiProviderKind.KILO_GATEWAY || state.activeModelSupportsThinking) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = scheme.primaryContainer.copy(alpha = 0.85f),
@@ -298,38 +306,46 @@ internal fun ViviChatHeader(
                     },
                 )
                 DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_agents_title)) },
+                    leadingIcon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null) },
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.SetAgentsSheetOpen(true))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.chat_personalize)) },
+                    leadingIcon = { Icon(Icons.Outlined.Tune, contentDescription = null) },
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.SetPersonalizationOpen(true))
+                    },
+                )
+                val citationsCount = state.allSessionCitations.size
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            if (citationsCount > 0) {
+                                stringResource(R.string.chat_sources_library_count, citationsCount)
+                            } else {
+                                stringResource(R.string.chat_sources_library)
+                            },
+                        )
+                    },
+                    leadingIcon = { Icon(Icons.Outlined.Link, contentDescription = null) },
+                    enabled = citationsCount > 0,
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.SetSourcesLibraryOpen(true))
+                    },
+                )
+                DropdownMenuItem(
                     text = { Text(stringResource(R.string.chat_find_in_chat)) },
                     leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
                     enabled = state.messages.isNotEmpty(),
                     onClick = {
                         moreMenuOpen = false
                         onEvent(ChatUiEvent.ToggleFindBar(true))
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.quota_sheet_title)) },
-                    leadingIcon = { Icon(Icons.Outlined.DataSaverOn, contentDescription = null) },
-                    onClick = {
-                        moreMenuOpen = false
-                        onEvent(ChatUiEvent.SetQuotaSheetOpen(true))
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.quota_menu_compact)) },
-                    leadingIcon = { Icon(Icons.Outlined.Compress, contentDescription = null) },
-                    enabled = state.messages.size >= 4 && !state.isGenerating,
-                    onClick = {
-                        moreMenuOpen = false
-                        onEvent(ChatUiEvent.CompactContextNow)
-                    },
-                )
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.quota_menu_copy_chat)) },
-                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
-                    enabled = state.messages.isNotEmpty(),
-                    onClick = {
-                        moreMenuOpen = false
-                        onCopyConversation()
                     },
                 )
                 if (state.sessionId != null) {
@@ -346,6 +362,22 @@ internal fun ViviChatHeader(
                         onClick = {
                             moreMenuOpen = false
                             onEvent(ChatUiEvent.TogglePinCurrentSession)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.chat_fork_conversation)) },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, contentDescription = null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onEvent(ChatUiEvent.ForkCurrentSession)
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.chat_context_title)) },
+                        leadingIcon = { Icon(Icons.Outlined.DataUsage, contentDescription = null) },
+                        onClick = {
+                            moreMenuOpen = false
+                            onEvent(ChatUiEvent.ToggleContextDialog(true))
                         },
                     )
                     DropdownMenuItem(
@@ -376,6 +408,7 @@ internal fun ViviChatHeader(
 internal fun ViviChatEmptyState(
     state: ChatUiState,
     onEvent: (ChatUiEvent) -> Unit,
+    onNavigateToProviders: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -388,12 +421,30 @@ internal fun ViviChatEmptyState(
     val draftPrompt = stringResource(R.string.chat_starter_draft_prompt)
     val analyzePrompt = stringResource(R.string.chat_starter_deep_analyze_prompt)
 
-    val starters = listOf(
+    val defaultStarters = listOf(
         Triple(Icons.Outlined.School, stringResource(R.string.chat_starter_explain), explainPrompt),
         Triple(Icons.Outlined.Lightbulb, stringResource(R.string.chat_starter_ideas), ideasPrompt),
         Triple(Icons.Outlined.EditNote, stringResource(R.string.chat_starter_draft), draftPrompt),
         Triple(Icons.Outlined.Analytics, stringResource(R.string.chat_starter_deep_analyze), analyzePrompt),
     )
+    val agentStarters = state.activeAgent?.starterPrompts
+        ?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }
+        ?.take(4)
+        .orEmpty()
+    val starters = if (agentStarters.isNotEmpty()) {
+        agentStarters.mapIndexed { idx, promptText ->
+            val icon = defaultStarters.getOrElse(idx) { defaultStarters.first() }.first
+            Triple(icon, promptText.take(28), promptText)
+        }
+    } else {
+        defaultStarters
+    }
+    val missingCredentials = when (state.settings.activeProvider) {
+        AiProviderKind.GEMINI_BYOK -> state.settings.geminiByokKey.isBlank()
+        AiProviderKind.OPENAI_COMPAT, AiProviderKind.ANTHROPIC_COMPAT -> state.settings.customEndpoints.isEmpty()
+        else -> false
+    }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
@@ -407,8 +458,8 @@ internal fun ViviChatEmptyState(
             ) {
                 ViviBrandLogo(size = 84.dp, showOrbit = true)
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = buildAnnotatedString {
+                val heroTitle = state.activeAgent?.name?.let { androidx.compose.ui.text.AnnotatedString(it) }
+                    ?: buildAnnotatedString {
                         withStyle(SpanStyle(color = scheme.onBackground, fontWeight = FontWeight.Bold)) {
                             append("Vivi")
                         }
@@ -420,19 +471,28 @@ internal fun ViviChatEmptyState(
                         ) {
                             append("Gpt")
                         }
-                    },
+                    }
+                Text(
+                    text = heroTitle,
                     style = MaterialTheme.typography.displayMedium,
+                    fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center,
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = stringResource(R.string.brand_tagline),
+                    text = state.activeAgent?.description?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.brand_tagline),
                     style = MaterialTheme.typography.bodyLarge,
                     color = scheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(horizontal = 24.dp),
                 )
                 Spacer(Modifier.height(14.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                ) {
                 Box {
                     val activePreset = PersonalizationPresets.all
                         .firstOrNull { it.id == state.settings.personalizationId }
@@ -536,10 +596,80 @@ internal fun ViviChatEmptyState(
                         }
                     }
                 }
+                val activeAgent = state.activeAgent
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = if (activeAgent != null) scheme.primaryContainer.copy(alpha = 0.5f) else glass.glassSurfaceElevated,
+                    border = BorderStroke(
+                        width = 1.dp,
+                        color = if (activeAgent != null) scheme.primary else glass.glassBorder,
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onEvent(ChatUiEvent.SetAgentsSheetOpen(true)) }
+                        .testTag("empty_agent_chip"),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.SmartToy,
+                            contentDescription = null,
+                            tint = if (activeAgent != null) scheme.primary else ViviCyan,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = activeAgent?.name ?: stringResource(R.string.chat_agents_title),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                if (missingCredentials) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = scheme.errorContainer.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, scheme.error.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(50))
+                            .clickable(onClick = onNavigateToProviders)
+                            .testTag("empty_configure_key_cta"),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Key,
+                                contentDescription = null,
+                                tint = scheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.chat_configure_provider_cta),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = scheme.onErrorContainer,
+                            )
+                        }
+                    }
+                }
+                }
             }
         }
 
         val startersBlock: @Composable () -> Unit = {
+            AnimatedVisibility(
+                visible = state.composerText.isBlank(),
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
             AnimatedContent(
                 targetState = imeVisible,
                 transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -669,6 +799,7 @@ internal fun ViviChatEmptyState(
                     }
                 }
             }
+            }
         }
 
         if (wideLayout) {
@@ -738,6 +869,8 @@ private fun localizedThinkingLabel(level: ThinkingLevelOption): String = when (l
     ThinkingLevelOption.LOW -> stringResource(R.string.chat_thinking_low)
     ThinkingLevelOption.MEDIUM -> stringResource(R.string.chat_thinking_medium)
     ThinkingLevelOption.HIGH -> stringResource(R.string.chat_thinking_high)
+    ThinkingLevelOption.XHIGH -> "XHigh"
+    ThinkingLevelOption.MAX -> "Max"
 }
 
 @Composable
@@ -758,4 +891,62 @@ private fun localizedSearchDepthDesc(depth: SearchDepth): String = when (depth) 
     SearchDepth.DEEP -> stringResource(R.string.chat_search_depth_deep_desc)
     SearchDepth.DEEP_RESEARCH -> stringResource(R.string.chat_search_depth_research_desc)
     SearchDepth.MAX_RESEARCH -> stringResource(R.string.chat_search_depth_max_desc)
+}
+
+@Composable
+internal fun PersonalizationPickerDialog(
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chat_personalize)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                PersonalizationPresets.all.forEach { preset ->
+                    val selected = preset.id == selectedId
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) scheme.secondaryContainer else scheme.surfaceContainerHigh,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                onSelect(preset.id)
+                                onDismiss()
+                            },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = localizedPersonalizeName(preset.id),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    text = localizedPersonalizeDesc(preset.id),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = scheme.onSurfaceVariant,
+                                )
+                            }
+                            if (selected) {
+                                Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.msg_compaction_close))
+            }
+        },
+    )
 }

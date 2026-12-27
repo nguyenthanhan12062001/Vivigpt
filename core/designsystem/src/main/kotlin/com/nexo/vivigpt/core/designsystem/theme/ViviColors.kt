@@ -19,8 +19,8 @@ val DarkGlassSurface = Color(0xCC161936)
 val DarkGlassBorder = Color(0x4D7B61FF)
 val DarkUserBubble = Color(0xFFBDB5FF)
 val DarkUserBubbleInk = Color(0xFF13152A)
-val DarkAssistantCard = Color(0xEEEDF0FA)
-val DarkAssistantCardInk = Color(0xFF141628)
+val DarkAssistantCard = Color(0xEB151835)
+val DarkAssistantCardInk = Color(0xFFF3F5FF)
 val DarkTextPrimary = Color(0xFFF3F5FF)
 val DarkTextSecondary = Color(0xFFA7B0D6)
 
@@ -75,7 +75,7 @@ val DarkGlassTokens = ViviGlassTokens(
     userBubbleContent = DarkUserBubbleInk,
     assistantCardContainer = DarkAssistantCard,
     assistantCardContent = DarkAssistantCardInk,
-    tableHeaderContainer = Color(0xFFDDD8FE),
+    tableHeaderContainer = Color(0xFF232752),
     success = ViviSuccess,
     warning = ViviWarning,
 )

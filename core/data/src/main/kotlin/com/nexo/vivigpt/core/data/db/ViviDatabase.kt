@@ -14,6 +14,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Entity(tableName = "sessions")
@@ -75,6 +77,11 @@ data class MemoryEntity(
     val category: String,
     val isPinned: Boolean = false,
     val createdAtMs: Long,
+    val useCount: Int = 0,
+    val lastUsedAtMs: Long = 0L,
+    val consolidatedInto: String? = null,
+    val isSummary: Boolean = false,
+    val section: String = "",
 )
 
 @Entity(tableName = "usage_events", indices = [Index("createdAtMs"), Index("providerName")])
@@ -86,6 +93,8 @@ data class UsageEventEntity(
     val inputTokens: Long,
     val outputTokens: Long,
     val cachedTokens: Long = 0L,
+    val cacheWriteTokens: Long = 0L,
+    val cacheReported: Boolean = false,
     val createdAtMs: Long,
 )
 
@@ -98,6 +107,15 @@ data class SessionTodoEntity(
     val orderIndex: Int,
 )
 
+@Entity(tableName = "web_cache", indices = [Index("expiresAtMs")])
+data class WebCacheEntity(
+    @PrimaryKey val cacheKey: String,
+    val kind: String,
+    val payloadJson: String,
+    val createdAtMs: Long,
+    val expiresAtMs: Long,
+)
+
 data class UsageAggregateRow(
     val providerName: String,
     val modelId: String,
@@ -105,6 +123,8 @@ data class UsageAggregateRow(
     val inputTokens: Long,
     val outputTokens: Long,
     val cachedTokens: Long,
+    val cacheWriteTokens: Long,
+    val cacheReportedCount: Long,
 )
 
 @Dao
@@ -156,6 +176,9 @@ interface ViviDao {
 
     @Query("UPDATE messages SET isSaved = :saved WHERE id = :messageId")
     suspend fun setMessageSaved(messageId: String, saved: Boolean)
+
+    @Query("DELETE FROM messages WHERE id = :messageId")
+    suspend fun deleteMessageById(messageId: String)
 
     @Query("DELETE FROM messages WHERE sessionId = :sessionId")
     suspend fun deleteMessagesForSession(sessionId: String)
@@ -220,14 +243,29 @@ interface ViviDao {
     }
 
     // Memories
-    @Query("SELECT * FROM memories ORDER BY isPinned DESC, createdAtMs DESC")
+    @Query("SELECT * FROM memories ORDER BY isPinned DESC, isSummary DESC, createdAtMs DESC")
     fun observeMemories(): Flow<List<MemoryEntity>>
+
+    @Query("SELECT * FROM memories")
+    suspend fun getAllMemories(): List<MemoryEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertMemory(memory: MemoryEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertMemories(memories: List<MemoryEntity>)
+
     @Query("UPDATE memories SET isPinned = NOT isPinned WHERE id = :id")
     suspend fun togglePinMemory(id: String)
+
+    @Query("UPDATE memories SET useCount = useCount + 1, lastUsedAtMs = :nowMs WHERE id IN (:ids)")
+    suspend fun incrementMemoryUsage(ids: List<String>, nowMs: Long)
+
+    @Query("UPDATE memories SET consolidatedInto = NULL WHERE consolidatedInto IS NOT NULL")
+    suspend fun clearAllConsolidatedPointers(): Int
+
+    @Query("DELETE FROM memories WHERE isSummary = 1")
+    suspend fun deleteSummaryMemories(): Int
 
     @Query("DELETE FROM memories WHERE id = :id")
     suspend fun deleteMemory(id: String)
@@ -239,12 +277,26 @@ interface ViviDao {
     @Query(
         "SELECT providerName, modelId, COUNT(*) AS requests, " +
             "SUM(inputTokens) AS inputTokens, SUM(outputTokens) AS outputTokens, " +
-            "SUM(cachedTokens) AS cachedTokens " +
+            "SUM(cachedTokens) AS cachedTokens, SUM(cacheWriteTokens) AS cacheWriteTokens, " +
+            "SUM(CASE WHEN cacheReported = 1 THEN 1 ELSE 0 END) AS cacheReportedCount " +
             "FROM usage_events WHERE createdAtMs >= :sinceMs " +
             "GROUP BY providerName, modelId " +
             "ORDER BY (SUM(inputTokens) + SUM(outputTokens)) DESC",
     )
     fun observeUsageSince(sinceMs: Long): Flow<List<UsageAggregateRow>>
+
+    // Persistent Web Cache
+    @Query("SELECT * FROM web_cache WHERE cacheKey = :key AND expiresAtMs > :nowMs LIMIT 1")
+    suspend fun getValidWebCache(key: String, nowMs: Long): WebCacheEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertWebCache(entry: WebCacheEntity)
+
+    @Query("DELETE FROM web_cache WHERE expiresAtMs <= :nowMs")
+    suspend fun pruneExpiredWebCache(nowMs: Long)
+
+    @Query("DELETE FROM web_cache")
+    suspend fun clearWebCache()
 }
 
 @Database(
@@ -256,14 +308,36 @@ interface ViviDao {
         MemoryEntity::class,
         UsageEventEntity::class,
         SessionTodoEntity::class,
+        WebCacheEntity::class,
     ],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class ViviDatabase : RoomDatabase() {
     abstract fun dao(): ViviDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN cacheWriteTokens INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE usage_events ADD COLUMN cacheReported INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE memories ADD COLUMN useCount INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE memories ADD COLUMN lastUsedAtMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE memories ADD COLUMN consolidatedInto TEXT")
+                db.execSQL("ALTER TABLE memories ADD COLUMN isSummary INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE memories ADD COLUMN section TEXT NOT NULL DEFAULT ''")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS web_cache (" +
+                        "cacheKey TEXT NOT NULL PRIMARY KEY, " +
+                        "kind TEXT NOT NULL, " +
+                        "payloadJson TEXT NOT NULL, " +
+                        "createdAtMs INTEGER NOT NULL, " +
+                        "expiresAtMs INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_web_cache_expiresAtMs ON web_cache(expiresAtMs)")
+            }
+        }
+
         @Volatile
         private var instance: ViviDatabase? = null
 
@@ -273,7 +347,10 @@ abstract class ViviDatabase : RoomDatabase() {
                     context.applicationContext,
                     ViviDatabase::class.java,
                     "vivigpt.db",
-                ).build().also { instance = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { instance = it }
             }
         }
     }

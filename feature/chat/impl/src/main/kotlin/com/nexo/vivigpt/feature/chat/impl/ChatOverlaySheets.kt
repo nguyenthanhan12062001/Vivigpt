@@ -40,8 +40,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -58,6 +61,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -80,11 +84,8 @@ import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
+import com.nexo.vivigpt.core.model.MessageRole
 
-/**
- * Polished modal bottom sheet for `/btw` quick side questions with a spinning
- * scallop badge while streaming, IME-safe composer, and copyable response card.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SideQuestionSheet(
@@ -96,6 +97,7 @@ internal fun SideQuestionSheet(
     val glass = LocalViviGlass.current
     val clipboard = LocalClipboardManager.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scrollState = rememberScrollState()
 
     val spinTransition = rememberInfiniteTransition(label = "btwSpin")
     val spinAngle by spinTransition.animateFloat(
@@ -109,6 +111,12 @@ internal fun SideQuestionSheet(
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "btwFactor",
     )
+
+    LaunchedEffect(state.sideQuestionTurns.size, state.sideQuestionTurns.lastOrNull()?.text?.length) {
+        if (state.sideQuestionTurns.isNotEmpty()) {
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = { onEvent(ChatUiEvent.SetSideQuestionOpen(false)) },
@@ -152,13 +160,36 @@ internal fun SideQuestionSheet(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = "${state.activeModelLabel} · ${stringResource(R.string.btw_private_badge)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "${state.activeModelLabel} · ${stringResource(R.string.btw_private_badge)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (state.messages.isNotEmpty()) {
+                            Icon(Icons.Outlined.Bolt, contentDescription = null, tint = ViviCyan, modifier = Modifier.size(14.dp))
+                            Text(
+                                text = stringResource(R.string.chat_btw_warm_prefix),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ViviCyan,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+                if (state.sideQuestionTurns.isNotEmpty()) {
+                    IconButton(onClick = { onEvent(ChatUiEvent.ClearSideQuestionHistory) }) {
+                        Icon(
+                            imageVector = Icons.Outlined.DeleteOutline,
+                            contentDescription = stringResource(R.string.btw_clear),
+                        )
+                    }
                 }
                 IconButton(onClick = { onEvent(ChatUiEvent.SetSideQuestionOpen(false)) }) {
                     Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.nav_back))
@@ -169,66 +200,78 @@ internal fun SideQuestionSheet(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .fillMaxWidth()
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState())
+                    .heightIn(max = 340.dp)
+                    .verticalScroll(scrollState)
                     .animateContentSize(),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                if (state.sideQuestionAnswer.isBlank() && !state.isSideQuestionLoading) {
+                if (state.sideQuestionTurns.isEmpty() && !state.isSideQuestionLoading) {
                     Text(
                         text = stringResource(R.string.btw_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
                         color = scheme.onSurfaceVariant,
                     )
                 }
-                if (state.isSideQuestionLoading && state.sideQuestionAnswer.isBlank()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    ) {
-                        ViviDotLoading(color = ViviViolet)
-                        Text(
-                            text = stringResource(R.string.msg_thinking_live),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                if (state.sideQuestionAnswer.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = glass.glassSurfaceElevated,
-                        border = BorderStroke(1.dp, glass.glassBorder),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                state.sideQuestionTurns.forEach { turn ->
+                    if (turn.role == MessageRole.USER) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = glass.userBubbleContainer,
+                            ) {
+                                Text(
+                                    text = turn.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = glass.userBubbleContent,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = if (turn.isError) scheme.errorContainer else glass.glassSurfaceElevated,
+                            border = BorderStroke(1.dp, glass.glassBorder),
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = state.sideQuestionAnswer,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = scheme.onSurface,
-                            )
-                            if (!state.isSideQuestionLoading) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End,
-                                ) {
-                                    FilledTonalButton(
-                                        onClick = {
-                                            clipboard.setText(AnnotatedString(state.sideQuestionAnswer))
-                                            onCopied()
-                                        },
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (turn.isStreaming && turn.text.isBlank()) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Icon(
-                                            Icons.Outlined.ContentCopy,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
+                                        ViviDotLoading(color = ViviViolet)
+                                        Text(
+                                            text = stringResource(R.string.msg_thinking_live),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = scheme.onSurfaceVariant,
                                         )
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(stringResource(R.string.msg_copy))
+                                    }
+                                } else {
+                                    Text(
+                                        text = turn.text,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = if (turn.isError) scheme.onErrorContainer else scheme.onSurface,
+                                    )
+                                }
+                                if (!turn.isStreaming && turn.text.isNotBlank()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End,
+                                    ) {
+                                        FilledTonalButton(
+                                            onClick = {
+                                                clipboard.setText(AnnotatedString(turn.text))
+                                                onCopied()
+                                            },
+                                        ) {
+                                            Icon(Icons.Outlined.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(stringResource(R.string.msg_copy))
+                                        }
                                     }
                                 }
                             }
@@ -270,36 +313,52 @@ internal fun SideQuestionSheet(
                         .weight(1f)
                         .testTag("side_question_input"),
                 )
-                val canAsk = state.sideQuestionInput.isNotBlank() && !state.isSideQuestionLoading
-                IconButton(
-                    onClick = { onEvent(ChatUiEvent.SubmitSideQuestion) },
-                    enabled = canAsk,
-                    colors = IconButtonDefaults.iconButtonColors(
-                        containerColor = ViviIndigo,
-                        contentColor = Color.White,
-                        disabledContainerColor = scheme.surfaceContainerHighest,
-                        disabledContentColor = scheme.onSurfaceVariant,
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .testTag("side_question_send"),
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = stringResource(R.string.btw_ask),
-                        modifier = Modifier.size(20.dp),
-                    )
+                if (state.isSideQuestionLoading) {
+                    IconButton(
+                        onClick = { onEvent(ChatUiEvent.StopSideQuestion) },
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = scheme.error,
+                            contentColor = Color.White,
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .testTag("side_question_stop"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Stop,
+                            contentDescription = stringResource(R.string.chat_btw_stop),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                } else {
+                    val canAsk = state.sideQuestionInput.isNotBlank()
+                    IconButton(
+                        onClick = { onEvent(ChatUiEvent.SubmitSideQuestion) },
+                        enabled = canAsk,
+                        colors = IconButtonDefaults.iconButtonColors(
+                            containerColor = ViviIndigo,
+                            contentColor = Color.White,
+                            disabledContainerColor = scheme.surfaceContainerHighest,
+                            disabledContentColor = scheme.onSurfaceVariant,
+                        ),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .testTag("side_question_send"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Send,
+                            contentDescription = stringResource(R.string.btw_ask),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/**
- * Animated modal bottom sheet comparing the user's original draft against the
- * AI-improved rewrite so nothing is overwritten until explicitly accepted.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PromptImproveSheet(

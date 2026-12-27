@@ -9,6 +9,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -85,6 +88,7 @@ import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppSettingsState
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -397,6 +401,38 @@ fun SettingsScreen(
                                         },
                                         modifier = Modifier.testTag("settings_biometric_switch"),
                                     )
+                                }
+                                AnimatedVisibility(visible = settings.biometricLockEnabled) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.settings_relock_title),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            listOf(0, 1, 5, 15).forEach { mins ->
+                                                FilterChip(
+                                                    selected = settings.biometricRelockMinutes == mins,
+                                                    onClick = { viewModel.onEvent(SettingsUiEvent.SetBiometricRelockMinutes(mins)) },
+                                                    label = {
+                                                        Text(
+                                                            if (mins == 0) stringResource(R.string.settings_relock_immediately)
+                                                            else stringResource(R.string.settings_relock_minutes, mins),
+                                                        )
+                                                    },
+                                                    modifier = Modifier.heightIn(min = 48.dp),
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -67,7 +67,12 @@ data class ChartSeries(val name: String, val points: List<ChartPoint>)
 data class StepEntry(val title: String, val detail: String = "", val done: Boolean = false)
 data class ChoiceOption(val label: String, val prompt: String)
 
-private val FOLLOW_UP_MARKER_REGEX = Regex("""(?m)^\s*::followups\s*$""")
+private val FOLLOW_UP_MARKER_REGEX = Regex(
+    """(?i)^\s*(?:#{1,6}\s+|>\s+)?[*_`]*::follow-?ups?[*_`:]*\s*$""",
+)
+private val FOLLOW_UP_PARTIAL_PREFIX_REGEX = Regex("""(?i)^\s*::f(?:o(?:l(?:l(?:o(?:w(?:-?(?:u(?:p(?:s)?)?)?)?)?)?)?)?)?\s*$""")
+private val FOLLOW_UP_BULLET_REGEX = Regex("""^(?:[-•–—]|\*(?!\*)|\d+[.)])\s+(.+)$""")
+private val ORPHAN_DIVIDER_REGEX = Regex("""^\s*(?:---+|===+|\*\*\*+)\s*$""")
 private val UI_FENCE_OPEN_REGEX = Regex("""^\s*```(?:vivigpt-ui|harness-ui)\s*$""", RegexOption.IGNORE_CASE)
 private val BARE_MD_MARKER = Regex("""(#{1,6}|[-*+_]{1,2}|\d{1,3}[.)]|>|`{1,2}|~{1,2}|:{1,2}|\$)""")
 
@@ -125,21 +130,51 @@ private fun extractFollowUps(raw: String, live: Boolean): Pair<String, List<Stri
             markerIndex = i
         }
     }
-    if (markerIndex < 0) return raw to emptyList()
+    if (markerIndex < 0) {
+        if (live && !inFence && lines.isNotEmpty() && FOLLOW_UP_PARTIAL_PREFIX_REGEX.matches(lines.last())) {
+            val trimmedBody = lines.dropLast(1).joinToString("\n").trimEnd()
+            return trimmedBody to emptyList()
+        }
+        return raw to emptyList()
+    }
 
-    val body = lines.subList(0, markerIndex).joinToString("\n").trimEnd()
+    var bodyEnd = markerIndex
+    while (bodyEnd > 0 && lines[bodyEnd - 1].isBlank()) bodyEnd--
+    if (bodyEnd > 0 && ORPHAN_DIVIDER_REGEX.matches(lines[bodyEnd - 1])) {
+        bodyEnd--
+    }
+    val body = lines.subList(0, bodyEnd).joinToString("\n").trimEnd()
     if (live) {
         // Hide the trailing marker block while streaming so chips appear cleanly at completion.
         return body to emptyList()
     }
+    val seen = LinkedHashSet<String>()
     val items = lines.subList(markerIndex + 1, lines.size)
-        .map { it.trim() }
-        .filter { it.startsWith("-") || it.startsWith("•") || it.startsWith("*") }
-        .map { it.drop(1).trim() }
-        .filter { it.length in 3..120 }
-        .distinct()
+        .mapNotNull { line ->
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) return@mapNotNull null
+            val match = FOLLOW_UP_BULLET_REGEX.matchEntire(trimmed)
+            val candidate = (match?.groupValues?.get(1) ?: return@mapNotNull null)
+            cleanFollowUpSuggestion(candidate)
+        }
+        .filter { it.length in 4..120 && seen.add(it.lowercase()) }
         .take(3)
     return body to items
+}
+
+private fun cleanFollowUpSuggestion(raw: String): String {
+    var s = raw.trim()
+    repeat(2) {
+        s = when {
+            s.length >= 4 && s.startsWith("**") && s.endsWith("**") -> s.substring(2, s.length - 2).trim()
+            s.length >= 3 && s.startsWith("`") && s.endsWith("`") -> s.substring(1, s.length - 1).trim()
+            s.length >= 3 && s.startsWith("*") && s.endsWith("*") && !s.startsWith("**") -> s.substring(1, s.length - 1).trim()
+            s.length >= 3 && s.startsWith("\"") && s.endsWith("\"") -> s.substring(1, s.length - 1).trim()
+            s.length >= 3 && s.startsWith("“") && s.endsWith("”") -> s.substring(1, s.length - 1).trim()
+            else -> s
+        }
+    }
+    return s.replace("**", "").replace("`", "").trim()
 }
 
 private fun splitRichSegments(text: String): List<RichSegment> {
@@ -240,7 +275,7 @@ private fun closeOpenInlineMarkers(line: String): String {
     }
     val masked = Regex("`[^`]*`").replace(line) { " ".repeat(it.value.length) }
     var out = line
-    val count = generateSequence(masked.indexOf("**")) { idx ->
+    val count = generateSequence(masked.indexOf("**").takeIf { it >= 0 }) { idx ->
         masked.indexOf("**", idx + 2).takeIf { it >= 0 }
     }.count()
     if (count % 2 == 1) {

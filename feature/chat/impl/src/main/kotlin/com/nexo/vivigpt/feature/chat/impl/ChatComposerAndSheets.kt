@@ -1,11 +1,24 @@
 package com.nexo.vivigpt.feature.chat.impl
 
+import android.net.Uri
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDp
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.content.MediaType
+import androidx.compose.foundation.content.ReceiveContentListener
+import androidx.compose.foundation.content.contentReceiver
+import androidx.compose.foundation.content.hasMediaType
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,7 +27,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -22,85 +34,168 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ChevronRight
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.outlined.Memory
-import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Public
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.VerticalDivider
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layoutId
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.nexo.vivigpt.core.common.SmartContextBudget
 import com.nexo.vivigpt.core.designsystem.R
-import com.nexo.vivigpt.core.designsystem.components.ViviDotLoading
-import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
-import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
-import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
-import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
-import com.nexo.vivigpt.core.model.AiProviderKind
+import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.SteeringMode
+import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ChatComposerDock(
     state: ChatUiState,
     onEvent: (ChatUiEvent) -> Unit,
     onPickImage: () -> Unit,
     onPickDocument: () -> Unit,
-    onVoiceClick: () -> Unit,
+    onPasteImageUri: (Uri) -> Unit = {},
+    onTapVoice: () -> Unit,
+    onStartVoiceHold: () -> Unit = onTapVoice,
+    onFinishVoice: () -> Unit = onTapVoice,
+    onCancelVoice: () -> Unit = {},
+    voiceAmplitude: Float = 0f,
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = LocalViviGlass.current
-    var plusMenuOpen by remember { mutableStateOf(false) }
+    val density = LocalDensity.current
+
+    var focused by remember { mutableStateOf(false) }
+    var stacked by remember { mutableStateOf(false) }
+    var besideButtonsWidth by remember { mutableFloatStateOf(0f) }
+    var settledText by remember { mutableStateOf(state.composerText) }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    var cancelArmed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.composerText) {
+        if (state.composerText.isEmpty()) stacked = false
+        delay(900L)
+        settledText = state.composerText
+    }
+    val typingPaused = settledText == state.composerText
+    val improveShown by animateFloatAsState(
+        targetValue = if (typingPaused) 1f else 0f,
+        animationSpec = if (typingPaused) {
+            spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+        } else {
+            tween(120)
+        },
+        label = "improveShown",
+    )
+
+    val cancelDistancePx = with(density) { ComposerCancelDistance.toPx() }
+    val lockDistancePx = with(density) { ComposerLockDistance.toPx() }
+    val lockProgress = (-dragY / lockDistancePx).coerceIn(0f, 1f)
+
+    val hasAttachments = state.pendingAttachments.isNotEmpty() || state.attachedFileNames.isNotEmpty()
+    val hasDraft = state.composerText.isNotBlank() || hasAttachments
+    val canSend = hasDraft
+    val showQueueSend = state.isGenerating && canSend
+    val showStopOnly = state.isGenerating && !canSend
+    val isVoiceActive = state.isListeningVoice
+    val isVoiceLocked = isVoiceActive && state.isVoiceLocked
+
+    val receiveContentListener = remember {
+        ReceiveContentListener { transferableContent ->
+            if (!transferableContent.hasMediaType(MediaType.Image)) {
+                return@ReceiveContentListener transferableContent
+            }
+            val clipData = transferableContent.clipEntry.clipData
+            var handled = false
+            for (i in 0 until clipData.itemCount) {
+                val uri = clipData.getItemAt(i).uri
+                if (uri != null) {
+                    onPasteImageUri(uri)
+                    handled = true
+                }
+            }
+            if (handled) null else transferableContent
+        }
+    }
+
+    val voiceTransition = updateTransition(targetState = isVoiceLocked, label = "voiceSlot")
+    val voiceSlotWidth by voiceTransition.animateDp(
+        transitionSpec = { spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow) },
+        label = "voiceSlotWidth",
+    ) { collapsed -> if (collapsed) 0.dp else 48.dp }
+
+    val expanded = focused && !isVoiceActive
+    val outerHorizontalPadding by animateDpAsState(
+        targetValue = if (expanded) 10.dp else 14.dp,
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "composerInset",
+    )
+    val pillCorner by animateDpAsState(
+        targetValue = when {
+            isVoiceActive -> 30.dp
+            stacked -> 24.dp
+            expanded -> 30.dp
+            else -> 28.dp
+        },
+        animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+        label = "composerCorner",
+    )
+    val pillElevation by animateDpAsState(
+        targetValue = if (expanded) 3.dp else 0.dp,
+        animationSpec = spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMedium),
+        label = "composerElevation",
+    )
+    val outlineColor by animateColorAsState(
+        targetValue = when {
+            isVoiceActive && cancelArmed -> scheme.error.copy(alpha = 0.70f)
+            isVoiceActive -> scheme.primary.copy(alpha = 0.55f)
+            expanded -> scheme.primary.copy(alpha = 0.60f)
+            else -> glass.glassBorder
+        },
+        animationSpec = tween(180),
+        label = "composerOutline",
+    )
 
     Column(
         modifier = Modifier
@@ -108,29 +203,92 @@ internal fun ChatComposerDock(
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
             .navigationBarsPadding()
             .imePadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        ChatRunTipHost(
-            isGenerating = state.isGenerating,
-            settings = state.settings,
-        )
-        ComposerSlashMenu(
-            rawInput = state.composerText,
-            onSelect = { cmd ->
-                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                when (cmd) {
-                    QuickSlashCommand.BTW -> onEvent(ChatUiEvent.SetSideQuestionOpen(true))
-                    QuickSlashCommand.DEEP -> onEvent(ChatUiEvent.SetSearchDepth(com.nexo.vivigpt.core.model.SearchDepth.DEEP))
-                    QuickSlashCommand.IMPROVE -> onEvent(ChatUiEvent.RequestImprovePrompt)
-                    QuickSlashCommand.COMPACT -> onEvent(ChatUiEvent.CompactContextNow)
-                    QuickSlashCommand.QUOTA -> onEvent(ChatUiEvent.SetQuotaSheetOpen(true))
-                    QuickSlashCommand.MODELS -> onEvent(ChatUiEvent.SetModelPickerOpen(true))
-                    QuickSlashCommand.CLEAR -> onEvent(ChatUiEvent.ClearCurrentSession)
-                }
-            },
-        )
+        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            ChatRunTipHost(
+                isGenerating = state.isGenerating,
+                settings = state.settings,
+            )
+        }
+
+        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            MessageQueueCard(
+                queuedEntries = state.queuedEntries,
+                steeringMode = state.settings.steeringMode,
+                isGenerating = state.isGenerating,
+                onToggleSteeringMode = {
+                    val next = if (state.settings.steeringMode == SteeringMode.AH_AUTO) {
+                        SteeringMode.AFTER_TASK
+                    } else {
+                        SteeringMode.AH_AUTO
+                    }
+                    onEvent(ChatUiEvent.SetSteeringMode(next))
+                },
+                onSendNow = { onEvent(ChatUiEvent.SendNowQueued(it)) },
+                onEdit = { onEvent(ChatUiEvent.EditQueuedEntry(it)) },
+                onReorder = { id, delta -> onEvent(ChatUiEvent.ReorderQueueEntry(id, delta)) },
+                onRemove = { onEvent(ChatUiEvent.RemoveQueuedPrompt(it)) },
+                onClear = { onEvent(ChatUiEvent.ClearQueue) },
+            )
+        }
+
+        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            ComposerSlashMenu(
+                rawInput = state.composerText,
+                onSelect = { cmd ->
+                    when (cmd) {
+                        QuickSlashCommand.BTW -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SetSideQuestionOpen(true))
+                        }
+                        QuickSlashCommand.DEEP -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
+                        }
+                        QuickSlashCommand.PLAN -> onEvent(ChatUiEvent.ComposerTextChanged("/plan "))
+                        QuickSlashCommand.GOAL -> onEvent(ChatUiEvent.ComposerTextChanged("/goal "))
+                        QuickSlashCommand.REMIND -> onEvent(ChatUiEvent.ComposerTextChanged("/remind "))
+                        QuickSlashCommand.IMPROVE -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.RequestImprovePrompt)
+                        }
+                        QuickSlashCommand.COMPACT -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.CompactCurrentSession)
+                        }
+                        QuickSlashCommand.AUTOCOMPACT -> onEvent(ChatUiEvent.ComposerTextChanged("/autocompact 24000"))
+                        QuickSlashCommand.CONTEXT, QuickSlashCommand.COST -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.ToggleContextDialog(true))
+                        }
+                        QuickSlashCommand.MODELS -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SetModelPickerOpen(true))
+                        }
+                        QuickSlashCommand.AGENTS -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SetAgentsSheetOpen(true))
+                        }
+                        QuickSlashCommand.ENV -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SendMessage("/env"))
+                        }
+                        QuickSlashCommand.DOCTOR -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SendMessage("/doctor"))
+                        }
+                        QuickSlashCommand.CLEAR -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.ClearCurrentSession)
+                        }
+                    }
+                },
+            )
+        }
+
         if (state.showOfflineWebSearchToggle) {
             val enabled = state.settings.offlineWebSearchToggleInChat
             Surface(
@@ -169,519 +327,262 @@ internal fun ChatComposerDock(
             }
         }
 
-        val showDraftTokens = state.composerText.length > 60
-        if (state.attachedFileNames.isNotEmpty() || !state.quotedSnippet.isNullOrBlank() || showDraftTokens) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 720.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (!state.quotedSnippet.isNullOrBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.glassSurfaceElevated.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.35f)),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.FormatQuote,
-                                contentDescription = null,
-                                tint = ViviViolet,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = state.quotedSnippet,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            IconButton(
-                                onClick = { onEvent(ChatUiEvent.SetQuoteSnippet(null)) },
-                                modifier = Modifier.size(40.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = stringResource(R.string.nav_back),
-                                    modifier = Modifier.size(15.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-                if (state.attachedFileNames.isNotEmpty() || showDraftTokens) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        state.attachedFileNames.forEach { fileName ->
-                            val isImg = fileName.endsWith(".jpg", true) ||
-                                fileName.endsWith(".jpeg", true) ||
-                                fileName.endsWith(".png", true) ||
-                                fileName.endsWith(".webp", true)
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = glass.glassSurfaceElevated,
-                                border = BorderStroke(1.dp, glass.glassBorder),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = if (isImg) Icons.Outlined.Image else Icons.Outlined.Description,
-                                        contentDescription = null,
-                                        tint = ViviCyan,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                    Text(
-                                        text = fileName,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = scheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(22.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onEvent(ChatUiEvent.RemoveAttachmentName(fileName)) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Close,
-                                            contentDescription = null,
-                                            tint = scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        if (showDraftTokens) {
-                            val estTokens = SmartContextBudget.estimateTokens(state.composerText)
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                                border = BorderStroke(1.dp, glass.glassBorder),
-                            ) {
-                                Text(
-                                    text = "~${SmartContextBudget.formatCompactTokens(estTokens)} tok",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = scheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        val pillShape = RoundedCornerShape(pillCorner)
+        val pillFill = if (isVoiceActive) scheme.surfaceContainerHigh else glass.glassSurfaceElevated
 
-        val composerBorderColor by animateColorAsState(
-            targetValue = when {
-                state.isListeningVoice -> scheme.error.copy(alpha = 0.6f)
-                state.composerText.isNotBlank() -> ViviViolet.copy(alpha = 0.45f)
-                else -> glass.glassBorder
-            },
-            label = "composerBorder",
-        )
-        Surface(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 720.dp),
-            shape = RoundedCornerShape(28.dp),
-            color = glass.glassSurfaceElevated,
-            border = BorderStroke(1.dp, composerBorderColor),
+                .widthIn(max = 720.dp)
+                .padding(horizontal = outerHorizontalPadding)
+                .shadow(pillElevation, pillShape, clip = false)
+                .background(pillFill, pillShape)
+                .border(1.dp, outlineColor, pillShape)
+                .then(
+                    if (isVoiceActive) {
+                        Modifier
+                    } else {
+                        Modifier.animateContentSize(
+                            animationSpec = spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow),
+                            alignment = Alignment.BottomCenter,
+                        )
+                    },
+                )
+                .testTag("message_composer"),
         ) {
-            Row(
+            if (!isVoiceActive) {
+                ComposerAttachmentTray(
+                    pendingAttachments = state.pendingAttachments,
+                    fallbackFileNames = state.attachedFileNames,
+                    quotedSnippet = state.quotedSnippet,
+                    onRemoveAttachment = { name -> onEvent(ChatUiEvent.RemoveAttachmentName(name)) },
+                    onClearQuote = { onEvent(ChatUiEvent.SetQuoteSnippet(null)) },
+                )
+            }
+
+            ComposerInputLayout(
+                stacked = stacked && !isVoiceActive,
+                bottomAligned = !isVoiceActive && stacked,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .heightIn(min = if (isVoiceActive) 58.dp else 54.dp)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
             ) {
-                Box {
-                    IconButton(
-                        onClick = { plusMenuOpen = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("composer_plus_button"),
-                        colors = IconButtonDefaults.iconButtonColors(
-                            containerColor = scheme.surfaceContainerHigh.copy(alpha = 0.7f),
-                            contentColor = scheme.onSurface,
-                        ),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Add,
-                            contentDescription = stringResource(R.string.composer_add_attachment),
+                Box(
+                    modifier = Modifier
+                        .layoutId(ComposerSlot.LEADING)
+                        .size(48.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (isVoiceActive) {
+                        DiscardRecordingButton(onClick = onCancelVoice)
+                    } else {
+                        ComposerContextPlusButton(
+                            contextFill = state.estimatedContextFill,
+                            showVoiceInMenu = isVoiceLocked,
+                            onPickImage = onPickImage,
+                            onPickDocument = onPickDocument,
+                            onOpenSideQuestion = { onEvent(ChatUiEvent.SetSideQuestionOpen(true)) },
+                            onOpenContextDialog = { onEvent(ChatUiEvent.ToggleContextDialog(true)) },
+                            onVoiceFromMenu = onTapVoice,
                         )
                     }
-                    DropdownMenu(
-                        expanded = plusMenuOpen,
-                        onDismissRequest = { plusMenuOpen = false },
+                }
+
+                Box(modifier = Modifier.layoutId(ComposerSlot.FIELD)) {
+                    if (isVoiceActive) {
+                        VoiceRecorderCapsule(
+                            locked = isVoiceLocked,
+                            cancelArmed = cancelArmed,
+                            amplitude = voiceAmplitude,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        val inputTextStyle = MaterialTheme.typography.bodyLarge.copy(
+                            color = scheme.onSurface,
+                            platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(
+                                LineHeightStyle.Alignment.Center,
+                                LineHeightStyle.Trim.None,
+                            ),
+                        )
+                        val inputPadding = 10.dp
+                        val heightLimit = 140.dp
+                        var measuredLineHeight by remember(density, inputTextStyle) {
+                            mutableStateOf<Dp?>(null)
+                        }
+                        val lineHeight = measuredLineHeight ?: with(density) { inputTextStyle.lineHeight.toDp() }
+                        val visibleLines = ((heightLimit - inputPadding * 2) / lineHeight).toInt().coerceIn(1, 5)
+                        val inputDescription = stringResource(R.string.composer_hint)
+
+                        BasicTextField(
+                            value = state.composerText,
+                            onValueChange = { onEvent(ChatUiEvent.ComposerTextChanged(it)) },
+                            onTextLayout = { result ->
+                                if (!stacked) besideButtonsWidth = result.size.width.toFloat()
+                                stacked = if (!stacked) {
+                                    result.lineCount > 1
+                                } else {
+                                    !(result.lineCount == 1 && result.getLineRight(0) < besideButtonsWidth * 0.85f)
+                                }
+                                if (result.lineCount > 0) {
+                                    measuredLineHeight = with(density) {
+                                        (result.getLineBottom(0) - result.getLineTop(0)).toDp()
+                                    }
+                                }
+                            },
+                            maxLines = visibleLines,
+                            textStyle = inputTextStyle,
+                            cursorBrush = SolidColor(scheme.primary),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Sentences,
+                                imeAction = ImeAction.Default,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = lineHeight * visibleLines + inputPadding * 2)
+                                .padding(horizontal = if (stacked) 12.dp else 6.dp)
+                                .onFocusChanged { focused = it.isFocused }
+                                .semantics { contentDescription = inputDescription }
+                                .contentReceiver(receiveContentListener)
+                                .onPreviewKeyEvent { event ->
+                                    if (event.isCtrlPressed &&
+                                        (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                                    ) {
+                                        if (event.type == KeyEventType.KeyUp && canSend) {
+                                            onEvent(ChatUiEvent.SendMessage())
+                                        }
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                .testTag("composer_text_input"),
+                            decorationBox = { innerTextField ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 44.dp)
+                                        .padding(vertical = inputPadding),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (state.composerText.isEmpty()) {
+                                        Text(
+                                            text = stringResource(R.string.composer_hint),
+                                            style = inputTextStyle,
+                                            color = scheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Layout(
+                                        content = { innerTextField() },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { measurables, constraints ->
+                                        val width = if (constraints.hasBoundedWidth) {
+                                            constraints.maxWidth
+                                        } else {
+                                            constraints.minWidth
+                                        }
+                                        val placeable = measurables.firstOrNull()?.measure(
+                                            constraints.copy(minWidth = width, maxWidth = width),
+                                        )
+                                        layout(width, placeable?.height ?: 0) {
+                                            placeable?.place(0, 0)
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
+                }
+
+                if (!isVoiceActive &&
+                    state.composerText.isNotBlank() &&
+                    !state.isGenerating &&
+                    !state.composerText.trimStart().startsWith("/")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .layoutId(ComposerSlot.IMPROVE)
+                            .size(48.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.composer_attach_image)) },
-                            leadingIcon = { Icon(Icons.Outlined.Image, contentDescription = null) },
-                            onClick = {
-                                plusMenuOpen = false
-                                onPickImage()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.composer_attach_file)) },
-                            leadingIcon = { Icon(Icons.Outlined.Description, contentDescription = null) },
-                            onClick = {
-                                plusMenuOpen = false
-                                onPickDocument()
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(R.string.composer_slash_btw)) },
-                            leadingIcon = { Icon(Icons.Outlined.Forum, contentDescription = null) },
-                            onClick = {
-                                plusMenuOpen = false
-                                onEvent(ChatUiEvent.SetSideQuestionOpen(true))
-                            },
-                        )
+                        if (improveShown > 0.01f) {
+                            ComposerImproveButton(
+                                onClick = {
+                                    if (typingPaused) {
+                                        onEvent(ChatUiEvent.RequestImprovePrompt)
+                                    }
+                                },
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = improveShown.coerceIn(0f, 1f)
+                                    scaleX = 0.4f + 0.6f * improveShown
+                                    scaleY = 0.4f + 0.6f * improveShown
+                                    rotationZ = (1f - improveShown) * -90f
+                                },
+                            )
+                        }
                     }
                 }
 
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp, max = 140.dp)
-                        .padding(horizontal = 6.dp, vertical = 12.dp),
-                    contentAlignment = Alignment.CenterStart,
+                        .layoutId(ComposerSlot.VOICE)
+                        .width(voiceSlotWidth.coerceAtLeast(0.dp)),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    BasicTextField(
-                        value = state.composerText,
-                        onValueChange = { onEvent(ChatUiEvent.ComposerTextChanged(it)) },
-                        maxLines = 5,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = scheme.onSurface),
-                        cursorBrush = SolidColor(scheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("composer_text_input"),
-                        decorationBox = { inner ->
-                            if (state.composerText.isEmpty()) {
-                                Text(
-                                    text = stringResource(
-                                        if (state.isListeningVoice) R.string.composer_listening
-                                        else R.string.composer_hint,
-                                    ),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                            }
-                            inner()
-                        },
-                    )
-                }
-
-                VerticalDivider(
-                    modifier = Modifier
-                        .height(24.dp)
-                        .align(Alignment.CenterVertically),
-                    color = glass.glassBorder,
-                )
-
-                IconButton(
-                    onClick = { onEvent(ChatUiEvent.RequestImprovePrompt) },
-                    enabled = state.composerText.isNotBlank() && !state.isGenerating,
-                    modifier = Modifier.testTag("composer_improve_button"),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
-                        contentDescription = stringResource(R.string.composer_improve_prompt),
-                        tint = if (state.composerText.isNotBlank()) ViviCyan else scheme.onSurfaceVariant,
-                    )
-                }
-
-                IconButton(
-                    onClick = onVoiceClick,
-                    modifier = Modifier.testTag("composer_mic_button"),
-                ) {
-                    Icon(
-                        imageVector = if (state.isListeningVoice) Icons.Outlined.StopCircle else Icons.Outlined.Mic,
-                        contentDescription = stringResource(
-                            if (state.isListeningVoice) R.string.composer_stop_voice
-                            else R.string.composer_voice_input,
-                        ),
-                        tint = if (state.isListeningVoice) scheme.error else scheme.onSurface,
-                    )
-                }
-
-                val canSend = state.composerText.isNotBlank() || state.isGenerating
-                IconButton(
-                    onClick = {
-                        if (state.isGenerating) {
-                            onEvent(ChatUiEvent.StopGeneration)
-                        } else {
-                            onEvent(ChatUiEvent.SendMessage())
-                        }
-                    },
-                    enabled = canSend,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .background(
-                            brush = Brush.linearGradient(
-                                if (state.isGenerating) {
-                                    listOf(scheme.error, scheme.error)
-                                } else if (canSend) {
-                                    listOf(ViviViolet, ViviIndigo)
-                                } else {
-                                    listOf(scheme.surfaceContainerHigh, scheme.surfaceContainerHigh)
+                    if (!voiceTransition.currentState && !voiceTransition.targetState) {
+                        Box(contentAlignment = Alignment.Center) {
+                            VoiceLockRail(
+                                visible = isVoiceActive && !isVoiceLocked && !cancelArmed,
+                                progress = lockProgress,
+                            )
+                            ComposerMicButton(
+                                recording = isVoiceActive,
+                                cancelArmed = cancelArmed,
+                                dragX = dragX,
+                                dragY = dragY,
+                                onTapLock = onTapVoice,
+                                onStartHold = onStartVoiceHold,
+                                onFinish = onFinishVoice,
+                                onCancel = onCancelVoice,
+                                onLock = { onEvent(ChatUiEvent.SetVoiceListening(true, locked = true)) },
+                                onCancelArmedChange = { cancelArmed = it },
+                                onDrag = { x, y ->
+                                    dragX = x
+                                    dragY = y
                                 },
-                            ),
-                            shape = CircleShape,
-                        )
-                        .testTag("composer_send_button"),
-                ) {
-                    Icon(
-                        imageVector = if (state.isGenerating) Icons.Filled.Stop else Icons.AutoMirrored.Rounded.Send,
-                        contentDescription = stringResource(
-                            if (state.isGenerating) R.string.composer_stop_generation else R.string.composer_send,
-                        ),
-                        tint = if (canSend) Color.White else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun ModelPickerSheet(
-    state: ChatUiState,
-    onDismiss: () -> Unit,
-    onSelectModel: (AiProviderKind, String) -> Unit,
-    onManageLocalModels: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val glass = LocalViviGlass.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = scheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.SmartToy,
-                        contentDescription = null,
-                        tint = ViviViolet,
-                    )
-                    Text(
-                        text = stringResource(R.string.model_picker_title),
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = stringResource(R.string.model_picker_close),
-                    )
-                }
-            }
-
-            val firebaseEnabled = state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled
-            PathwayPickerRow(
-                title = stringResource(R.string.model_gemini_free_title),
-                subtitle = "gemini-4-hydrogen",
-                badgeText = stringResource(
-                    if (firebaseEnabled) R.string.model_gemini_free_badge else R.string.model_firebase_disabled_badge,
-                ),
-                badgeColor = if (firebaseEnabled) glass.success else scheme.error,
-                selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
-                icon = Icons.Outlined.AutoAwesome,
-                iconTint = ViviCyan,
-                testTag = "pathway_gemini_free",
-                onClick = { onSelectModel(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen") },
-            )
-
-            val hasKey = state.settings.geminiByokKey.isNotBlank()
-            PathwayPickerRow(
-                title = stringResource(R.string.model_gemini_byok_title),
-                subtitle = "${state.settings.geminiByokModelId} • ${
-                    stringResource(if (hasKey) R.string.model_gemini_byok_ready else R.string.model_gemini_byok_missing)
-                }",
-                badgeText = "BYOK",
-                badgeColor = if (hasKey) glass.success else glass.warning,
-                selected = state.settings.activeProvider == AiProviderKind.GEMINI_BYOK,
-                icon = Icons.Outlined.Settings,
-                iconTint = ViviViolet,
-                testTag = "pathway_gemini_byok",
-                onClick = { onSelectModel(AiProviderKind.GEMINI_BYOK, state.settings.geminiByokModelId) },
-            )
-
-            PathwayPickerRow(
-                title = stringResource(R.string.model_kilo_title),
-                subtitle = "kilo-auto/free",
-                badgeText = stringResource(R.string.model_kilo_badge),
-                badgeColor = ViviIndigo,
-                selected = state.settings.activeProvider == AiProviderKind.KILO_GATEWAY,
-                icon = Icons.Outlined.Public,
-                iconTint = ViviIndigo,
-                testTag = "pathway_kilo_gateway",
-                onClick = { onSelectModel(AiProviderKind.KILO_GATEWAY, "kilo-auto/free") },
-            )
-
-            val activeLocal = state.localModels.firstOrNull { it.id == state.settings.activeModelId }
-                ?: state.localModels.firstOrNull()
-            PathwayPickerRow(
-                title = stringResource(R.string.model_offline_title),
-                subtitle = activeLocal?.quantId ?: "Qwen3-4B-Q4_K_M",
-                badgeText = activeLocal?.sizeLabel ?: "~2.4 GB",
-                badgeColor = ViviViolet,
-                selected = state.settings.activeProvider == AiProviderKind.LOCAL_GGUF,
-                icon = Icons.Outlined.Memory,
-                iconTint = scheme.onSurface,
-                testTag = "pathway_offline_gguf",
-                onClick = {
-                    onSelectModel(
-                        AiProviderKind.LOCAL_GGUF,
-                        activeLocal?.id ?: "qwen3-4b-q4_k_m",
-                    )
-                },
-            )
-
-            Spacer(Modifier.height(4.dp))
-
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = ViviIndigo.copy(alpha = 0.24f),
-                border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.35f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable {
-                        onDismiss()
-                        onManageLocalModels()
+                            )
+                        }
                     }
-                    .testTag("manage_local_models_button"),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                }
+
+                Box(
+                    modifier = Modifier
+                        .layoutId(ComposerSlot.SEND)
+                        .size(48.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Outlined.Settings, contentDescription = null, tint = scheme.primary)
-                    Text(
-                        text = stringResource(R.string.model_manage_local),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(Icons.Outlined.ChevronRight, contentDescription = null)
+                    if (isVoiceActive && !isVoiceLocked) {
+                        Spacer(Modifier.size(48.dp))
+                    } else {
+                        ComposerPrimaryActionButton(
+                            canSend = canSend,
+                            showStopOnly = showStopOnly,
+                            showQueueSend = showQueueSend,
+                            isVoiceLocked = isVoiceLocked,
+                            onSend = { onEvent(ChatUiEvent.SendMessage()) },
+                            onSendWithSteering = { mode ->
+                                onEvent(ChatUiEvent.SetSteeringMode(mode))
+                                onEvent(ChatUiEvent.SendMessage())
+                            },
+                            onStopGeneration = { onEvent(ChatUiEvent.StopGeneration) },
+                            onStopVoice = onFinishVoice,
+                        )
+                    }
                 }
             }
         }
     }
 }
-
-@Composable
-private fun PathwayPickerRow(
-    title: String,
-    subtitle: String,
-    badgeText: String,
-    badgeColor: Color,
-    selected: Boolean,
-    icon: ImageVector,
-    iconTint: Color,
-    testTag: String,
-    onClick: () -> Unit,
-) {
-    val scheme = MaterialTheme.colorScheme
-    val glass = LocalViviGlass.current
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = if (selected) scheme.primaryContainer.copy(alpha = 0.25f) else glass.glassSurface,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, if (selected) scheme.primary else glass.glassBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 64.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick)
-            .testTag(testTag),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .background(iconTint.copy(alpha = 0.14f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(20.dp))
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = scheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = badgeColor.copy(alpha = 0.16f),
-            ) {
-                Text(
-                    text = badgeText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = badgeColor,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                )
-            }
-            RadioButton(selected = selected, onClick = onClick)
-        }
-    }
-}
-

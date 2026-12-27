@@ -1,48 +1,122 @@
 package com.nexo.vivigpt.feature.chat.impl
 
+import com.nexo.vivigpt.core.common.ContextHygiene
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppSettingsState
+import com.nexo.vivigpt.core.model.CatalogModelInfo
+import com.nexo.vivigpt.core.model.ChatAgentProfile
 import com.nexo.vivigpt.core.model.ChatMessage
+import com.nexo.vivigpt.core.model.DefaultModelCatalog
+import com.nexo.vivigpt.core.model.HarnessRateLimitInfo
 import com.nexo.vivigpt.core.model.LocalModelSpec
+import com.nexo.vivigpt.core.model.ModelFilterTab
+import com.nexo.vivigpt.core.model.ModelVisibilityPrefs
+import com.nexo.vivigpt.core.model.PendingAttachment
 import com.nexo.vivigpt.core.model.PersonalizationPreset
+import com.nexo.vivigpt.core.model.QueueEntry
 import com.nexo.vivigpt.core.model.SavedAnswer
 import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.SideQuestionTurn
+import com.nexo.vivigpt.core.model.SteeringMode
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
+import com.nexo.vivigpt.core.model.TodoItem
+import com.nexo.vivigpt.core.model.TurnActivityStep
+import com.nexo.vivigpt.core.model.WebCitation
 
 data class ChatUiState(
     val sessionId: String? = null,
     val sessionTitle: String = "",
     val messages: List<ChatMessage> = emptyList(),
+    val todos: List<TodoItem> = emptyList(),
+    val queuedEntries: List<QueueEntry> = emptyList(),
+    val compactionSummary: String = "",
+    val sessionInputTokens: Long = 0L,
+    val sessionOutputTokens: Long = 0L,
+    val sessionCachedTokens: Long = 0L,
     val composerText: String = "",
     val quotedSnippet: String? = null,
     val attachedFileNames: List<String> = emptyList(),
+    val pendingAttachments: List<PendingAttachment> = emptyList(),
     val isGenerating: Boolean = false,
+    val isSearchingWeb: Boolean = false,
+    val liveStatusText: String? = null,
+    val turnActivitySteps: List<TurnActivityStep> = emptyList(),
+    val activeTurnStartedAtMs: Long = 0L,
     val settings: AppSettingsState = AppSettingsState(),
     val firebaseBuildEnabled: Boolean = true,
     val localModels: List<LocalModelSpec> = emptyList(),
     val savedAnswers: List<SavedAnswer> = emptyList(),
+    val kiloCatalogModels: List<CatalogModelInfo> = DefaultModelCatalog.kiloBuiltInFreeCatalog,
+    val modelsDevMap: Map<String, CatalogModelInfo> = emptyMap(),
+    val visibilityPrefs: ModelVisibilityPrefs = ModelVisibilityPrefs(),
+    val chatAgents: List<ChatAgentProfile> = emptyList(),
+    val isRefreshingKiloCatalog: Boolean = false,
     val isModelPickerOpen: Boolean = false,
+    val modelFilterTab: ModelFilterTab = ModelFilterTab.ALL,
+    val modelSearchQuery: String = "",
+    val showHiddenModels: Boolean = false,
     val isSideQuestionOpen: Boolean = false,
     val sideQuestionInput: String = "",
-    val sideQuestionAnswer: String = "",
+    val sideQuestionTurns: List<SideQuestionTurn> = emptyList(),
     val isSideQuestionLoading: Boolean = false,
     val isPromptImproveOpen: Boolean = false,
     val improvedPromptDraft: String = "",
     val isPromptImproving: Boolean = false,
     val isFindBarOpen: Boolean = false,
     val findQuery: String = "",
+    val findMatchIndex: Int = 0,
+    val isContextDialogOpen: Boolean = false,
+    val isAgentsSheetOpen: Boolean = false,
+    val isSourcesLibraryOpen: Boolean = false,
+    val isPersonalizationDialogOpen: Boolean = false,
+    val editingMessage: ChatMessage? = null,
+    val retryTargetMessageId: String? = null,
+    val harnessLimitDialog: HarnessRateLimitInfo? = null,
+    val previewCitation: WebCitation? = null,
     val speakingMessageId: String? = null,
     val isListeningVoice: Boolean = false,
+    val isVoiceLocked: Boolean = false,
     val isPinned: Boolean = false,
-    val smartQuotaMode: Boolean = true,
-    val compactionSummary: String = "",
-    val sessionInputTokens: Long = 0L,
-    val sessionOutputTokens: Long = 0L,
-    val sessionCachedTokens: Long = 0L,
-    val lastSavedContextTokens: Long = 0L,
-    val compactedTurnCount: Int = 0,
-    val isQuotaSheetOpen: Boolean = false,
 ) {
+    val allSessionCitations: List<WebCitation>
+        get() {
+            val seen = LinkedHashMap<String, WebCitation>()
+            messages.forEach { msg ->
+                msg.citations.forEach { cit ->
+                    if (cit.url.isNotBlank() && !seen.containsKey(cit.url)) {
+                        seen[cit.url] = cit
+                    }
+                }
+            }
+            return seen.values.toList()
+        }
+
+    val queuedPrompts: List<String>
+        get() = queuedEntries.map { it.prompt }
+
+    val activeAgent: ChatAgentProfile?
+        get() = chatAgents.firstOrNull { it.id == settings.activeAgentId }
+
+    val activeContextWindow: Int
+        get() = when (settings.activeProvider) {
+            AiProviderKind.GEMINI_FREE_FIREBASE, AiProviderKind.GEMINI_BYOK -> 1_000_000
+            AiProviderKind.KILO_GATEWAY -> kiloCatalogModels.firstOrNull { it.id == settings.activeModelId }?.contextLength
+                ?: modelsDevMap[settings.activeModelId]?.contextLength
+                ?: 128_000
+            AiProviderKind.OPENAI_COMPAT, AiProviderKind.ANTHROPIC_COMPAT ->
+                modelsDevMap[settings.activeModelId]?.contextLength ?: 128_000
+            AiProviderKind.LOCAL_GGUF -> localModels.firstOrNull { it.id == settings.activeModelId }?.contextLength ?: 4_096
+        }
+
+    val estimatedContextFill: Float
+        get() = ContextHygiene.estimateContextFillRatio(
+            history = messages,
+            draftText = composerText,
+            compactionSummary = compactionSummary,
+            contextLength = activeContextWindow,
+            pendingAttachmentCount = pendingAttachments.size,
+        )
+
     val activeModelLabel: String
         get() = when (settings.activeProvider) {
             AiProviderKind.GEMINI_FREE_FIREBASE -> "Gemini 4 Hydrogen"
@@ -51,7 +125,11 @@ data class ChatUiState(
                 "gemini-3.5-flash-lite" -> "Gemini 3.5 Flash-Lite"
                 else -> "Gemini 4 Hydrogen"
             }
-            AiProviderKind.KILO_GATEWAY -> "Kilo Auto"
+            AiProviderKind.KILO_GATEWAY -> {
+                kiloCatalogModels.firstOrNull { it.id == settings.activeModelId }?.displayName
+                    ?: DefaultModelCatalog.kiloBuiltInFreeCatalog.firstOrNull { it.id == settings.activeModelId }?.displayName
+                    ?: settings.activeModelId.substringAfterLast('/').ifBlank { "Kilo Auto" }
+            }
             AiProviderKind.OPENAI_COMPAT, AiProviderKind.ANTHROPIC_COMPAT -> settings.activeModelId
             AiProviderKind.LOCAL_GGUF -> localModels.firstOrNull { it.id == settings.activeModelId }?.name
                 ?: "Qwen3-4B-Q4_K_M"
@@ -67,16 +145,14 @@ data class ChatUiState(
         }
 
     val showOfflineWebSearchToggle: Boolean
-        get() = settings.activeProvider == AiProviderKind.LOCAL_GGUF || settings.allowWebSearchOnOfflineModels
+        get() = settings.activeProvider == AiProviderKind.LOCAL_GGUF && settings.allowWebSearchOnOfflineModels
 
-    val sessionTotalTokens: Long
-        get() = sessionInputTokens + sessionOutputTokens
-
-    val cacheHitPercent: Int
-        get() = if (sessionInputTokens <= 0L || sessionCachedTokens <= 0L) {
-            0
-        } else {
-            ((sessionCachedTokens * 100L) / sessionInputTokens).toInt().coerceIn(0, 100)
+    val activeModelSupportsThinking: Boolean
+        get() = when (settings.activeProvider) {
+            AiProviderKind.KILO_GATEWAY -> {
+                kiloCatalogModels.firstOrNull { it.id == settings.activeModelId }?.supportsThinking ?: false
+            }
+            else -> true
         }
 }
 
@@ -93,28 +169,69 @@ sealed interface ChatUiEvent {
     data class ToggleOfflineWebSearch(val enabled: Boolean) : ChatUiEvent
     data class SetPersonalization(val presetId: String) : ChatUiEvent
     data class SetModelPickerOpen(val open: Boolean) : ChatUiEvent
+    data object RefreshKiloCatalog : ChatUiEvent
+    data class ToggleStarModel(val modelKey: String) : ChatUiEvent
+    data class ToggleHideModel(val modelKey: String) : ChatUiEvent
+    data class SetModelFilterTab(val tab: ModelFilterTab) : ChatUiEvent
+    data class SetModelSearchQuery(val query: String) : ChatUiEvent
+    data class SetShowHiddenModels(val show: Boolean) : ChatUiEvent
     data class SetSideQuestionOpen(val open: Boolean) : ChatUiEvent
     data class SideQuestionInputChanged(val text: String) : ChatUiEvent
     data object SubmitSideQuestion : ChatUiEvent
+    data object StopSideQuestion : ChatUiEvent
+    data object ClearSideQuestionHistory : ChatUiEvent
     data object RequestImprovePrompt : ChatUiEvent
     data object ApplyImprovedPrompt : ChatUiEvent
     data object DismissImprovedPrompt : ChatUiEvent
     data class ToggleFindBar(val open: Boolean) : ChatUiEvent
     data class FindQueryChanged(val query: String) : ChatUiEvent
+    data class NavigateFindMatch(val delta: Int) : ChatUiEvent
     data class ToggleSaveAnswer(val message: ChatMessage) : ChatUiEvent
     data class RegenerateMessage(val messageId: String) : ChatUiEvent
+    data class OpenRetryWithModel(val messageId: String) : ChatUiEvent
+    data object DismissRetryWithModel : ChatUiEvent
+    data class ExecuteRetryWithModel(val provider: AiProviderKind, val modelId: String) : ChatUiEvent
     data class SwitchAnswerVersion(val messageId: String, val versionIndex: Int) : ChatUiEvent
+    data class OpenEditMessage(val message: ChatMessage) : ChatUiEvent
+    data object DismissEditMessage : ChatUiEvent
+    data class SubmitEditedMessage(val editedText: String, val keepAttachments: Boolean) : ChatUiEvent
     data class SetQuoteSnippet(val snippet: String?) : ChatUiEvent
     data class AddAttachmentName(val name: String) : ChatUiEvent
+    data class AddPendingAttachment(val attachment: PendingAttachment) : ChatUiEvent
     data class RemoveAttachmentName(val name: String) : ChatUiEvent
     data class SetSpeakingMessage(val messageId: String?) : ChatUiEvent
-    data class SetVoiceListening(val listening: Boolean) : ChatUiEvent
+    data class SetVoiceListening(val listening: Boolean, val locked: Boolean = false) : ChatUiEvent
     data object TogglePinCurrentSession : ChatUiEvent
     data object ArchiveCurrentSession : ChatUiEvent
     data object ClearCurrentSession : ChatUiEvent
-    data class ToggleSmartQuotaMode(val enabled: Boolean) : ChatUiEvent
-    data class SetQuotaSheetOpen(val open: Boolean) : ChatUiEvent
-    data object CompactContextNow : ChatUiEvent
+    data object ForkCurrentSession : ChatUiEvent
+    data class ForkSession(val sessionId: String) : ChatUiEvent
+    data class SetSteeringMode(val mode: SteeringMode) : ChatUiEvent
+    data object ClearQueue : ChatUiEvent
+    data class RemoveQueuedPrompt(val index: Int) : ChatUiEvent
+    data class SendNowQueued(val entryId: String) : ChatUiEvent
+    data class EditQueuedEntry(val entryId: String) : ChatUiEvent
+    data class ReorderQueueEntry(val entryId: String, val delta: Int) : ChatUiEvent
+    data object CompactCurrentSession : ChatUiEvent
+    data class ToggleContextDialog(val open: Boolean) : ChatUiEvent
+    data class ToggleTodoStatus(val todoId: String) : ChatUiEvent
+    data object ClearTodos : ChatUiEvent
+    data class SetPreviewCitation(val citation: WebCitation?) : ChatUiEvent
+    data object DismissHarnessLimit : ChatUiEvent
+    data class SetAgentsSheetOpen(val open: Boolean) : ChatUiEvent
+    data class SetSourcesLibraryOpen(val open: Boolean) : ChatUiEvent
+    data class SetPersonalizationOpen(val open: Boolean) : ChatUiEvent
+    data class DeleteMessage(val messageId: String) : ChatUiEvent
+    data class RetryUserMessage(val message: ChatMessage) : ChatUiEvent
+    data class SelectAgent(val agentId: String) : ChatUiEvent
+    data class SaveAgent(val profile: ChatAgentProfile) : ChatUiEvent
+    data class DeleteAgent(val agentId: String) : ChatUiEvent
+    data class UndoMemoryReceipt(val messageId: String, val memoryId: String) : ChatUiEvent
+    data class ReceiveSharedContent(
+        val text: String,
+        val attachment: PendingAttachment?,
+        val startNewChat: Boolean,
+    ) : ChatUiEvent
 }
 
 sealed interface ChatEffect {

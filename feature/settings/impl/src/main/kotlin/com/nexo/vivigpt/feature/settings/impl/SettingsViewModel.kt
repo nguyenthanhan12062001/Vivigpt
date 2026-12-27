@@ -3,13 +3,20 @@ package com.nexo.vivigpt.feature.settings.impl
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.nexo.vivigpt.core.common.MemoryExportCodec
+import com.nexo.vivigpt.core.common.SettingsJsonCodecs
 import com.nexo.vivigpt.core.data.MemoryRepository
 import com.nexo.vivigpt.core.data.SettingsRepository
 import com.nexo.vivigpt.core.data.UsageRepository
 import com.nexo.vivigpt.core.llm.AiGateway
+import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppLanguage
 import com.nexo.vivigpt.core.model.AppSettingsState
+import com.nexo.vivigpt.core.model.CatalogModelInfo
 import com.nexo.vivigpt.core.model.CustomOpenAiEndpoint
+import com.nexo.vivigpt.core.model.DefaultModelCatalog
+import com.nexo.vivigpt.core.model.FallbackPolicy
+import com.nexo.vivigpt.core.model.FallbackTarget
 import com.nexo.vivigpt.core.model.MemoryCategory
 import com.nexo.vivigpt.core.model.MemoryEntry
 import com.nexo.vivigpt.core.model.ProviderUsageMetric
@@ -41,6 +48,9 @@ data class SettingsUiState(
     val isFetchingEndpointModels: Boolean = false,
     val fetchedEndpointModels: List<String> = emptyList(),
     val endpointCatalogError: String? = null,
+    val kiloCatalogModels: List<CatalogModelInfo> = DefaultModelCatalog.kiloBuiltInFreeCatalog,
+    val fallbackPolicy: FallbackPolicy = FallbackPolicy(),
+    val isRefreshingKiloCatalog: Boolean = false,
 )
 
 sealed interface SettingsUiEvent {
@@ -55,6 +65,11 @@ sealed interface SettingsUiEvent {
     data class VerifyGeminiByokKey(val key: String) : SettingsUiEvent
     data class SetGeminiByokModel(val modelId: String) : SettingsUiEvent
     data class SetKiloGatewayEnabled(val enabled: Boolean) : SettingsUiEvent
+    data object RefreshKiloCatalog : SettingsUiEvent
+    data class SelectActiveModel(val provider: AiProviderKind, val modelId: String) : SettingsUiEvent
+    data class AddFallbackTarget(val target: FallbackTarget) : SettingsUiEvent
+    data class RemoveFallbackTarget(val index: Int) : SettingsUiEvent
+    data object ClearFallbackTargets : SettingsUiEvent
     data class FetchEndpointModels(
         val baseUrl: String,
         val apiKey: String,
@@ -73,7 +88,11 @@ sealed interface SettingsUiEvent {
     data class AddMemory(val content: String, val category: MemoryCategory) : SettingsUiEvent
     data class TogglePinMemory(val id: String) : SettingsUiEvent
     data class DeleteMemory(val id: String) : SettingsUiEvent
+    data object ConsolidateMemories : SettingsUiEvent
+    data object RestoreConsolidatedMemories : SettingsUiEvent
+    data class ImportMemoriesJson(val rawJson: String, val onResult: (Result<Int>) -> Unit) : SettingsUiEvent
     data class SetBiometricLock(val enabled: Boolean) : SettingsUiEvent
+    data class SetBiometricRelockMinutes(val minutes: Int) : SettingsUiEvent
     data class SelectStatsPeriod(val period: StatsPeriod) : SettingsUiEvent
 }
 
@@ -116,6 +135,8 @@ class SettingsViewModel(
                         memories = memories,
                         usageMetrics = metrics,
                         statsPeriod = _statsPeriod.value,
+                        kiloCatalogModels = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson),
+                        fallbackPolicy = SettingsJsonCodecs.decodeFallbackPolicy(settings.fallbackPolicyJson),
                     )
                 }
             }
@@ -148,6 +169,33 @@ class SettingsViewModel(
             }
             is SettingsUiEvent.SetKiloGatewayEnabled -> viewModelScope.launch {
                 settingsRepository.setKiloGatewayEnabled(event.enabled)
+            }
+            SettingsUiEvent.RefreshKiloCatalog -> refreshKiloCatalog()
+            is SettingsUiEvent.SelectActiveModel -> viewModelScope.launch {
+                settingsRepository.setActiveModel(event.provider, event.modelId)
+                _effects.send(SettingsEffect.Toast("${event.modelId} selected"))
+            }
+            is SettingsUiEvent.AddFallbackTarget -> viewModelScope.launch {
+                val current = _uiState.value.fallbackPolicy
+                val deduped = current.targets.filterNot {
+                    it.provider == event.target.provider && it.modelId == event.target.modelId
+                } + event.target
+                val next = current.copy(targets = deduped.take(current.maxFallbacks))
+                settingsRepository.setFallbackPolicyJson(SettingsJsonCodecs.encodeFallbackPolicy(next))
+            }
+            is SettingsUiEvent.RemoveFallbackTarget -> viewModelScope.launch {
+                val current = _uiState.value.fallbackPolicy
+                val nextList = current.targets.toMutableList()
+                if (event.index in nextList.indices) nextList.removeAt(event.index)
+                settingsRepository.setFallbackPolicyJson(
+                    SettingsJsonCodecs.encodeFallbackPolicy(current.copy(targets = nextList)),
+                )
+            }
+            SettingsUiEvent.ClearFallbackTargets -> viewModelScope.launch {
+                val current = _uiState.value.fallbackPolicy
+                settingsRepository.setFallbackPolicyJson(
+                    SettingsJsonCodecs.encodeFallbackPolicy(current.copy(targets = emptyList())),
+                )
             }
             is SettingsUiEvent.FetchEndpointModels -> fetchEndpointModels(
                 baseUrl = event.baseUrl,
@@ -182,8 +230,36 @@ class SettingsViewModel(
             }
             is SettingsUiEvent.TogglePinMemory -> viewModelScope.launch { memoryRepository.togglePin(event.id) }
             is SettingsUiEvent.DeleteMemory -> viewModelScope.launch { memoryRepository.deleteMemory(event.id) }
+            SettingsUiEvent.ConsolidateMemories -> viewModelScope.launch {
+                val count = memoryRepository.consolidateMemories()
+                _effects.send(SettingsEffect.Toast("Consolidated $count memories"))
+            }
+            SettingsUiEvent.RestoreConsolidatedMemories -> viewModelScope.launch {
+                val count = memoryRepository.restoreConsolidatedMemories()
+                _effects.send(SettingsEffect.Toast("Restored $count memories"))
+            }
+            is SettingsUiEvent.ImportMemoriesJson -> viewModelScope.launch {
+                val decoded = MemoryExportCodec.decode(event.rawJson)
+                decoded.fold(
+                    onSuccess = { entries ->
+                        val existing = memoryRepository.memories.value.map { it.content.lowercase() }.toSet()
+                        var added = 0
+                        entries.forEach { entry ->
+                            if (entry.content.lowercase() !in existing) {
+                                memoryRepository.addMemory(entry.content, entry.category)
+                                added++
+                            }
+                        }
+                        event.onResult(Result.success(added))
+                    },
+                    onFailure = { err -> event.onResult(Result.failure(err)) },
+                )
+            }
             is SettingsUiEvent.SetBiometricLock -> viewModelScope.launch {
                 settingsRepository.setBiometricLockEnabled(event.enabled)
+            }
+            is SettingsUiEvent.SetBiometricRelockMinutes -> viewModelScope.launch {
+                settingsRepository.setBiometricRelockMinutes(event.minutes)
             }
             is SettingsUiEvent.SelectStatsPeriod -> {
                 _statsPeriod.value = event.period
@@ -192,14 +268,26 @@ class SettingsViewModel(
         }
     }
 
+    private fun refreshKiloCatalog() {
+        if (_uiState.value.isRefreshingKiloCatalog) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRefreshingKiloCatalog = true) }
+            aiGateway.fetchKiloFreeCatalog().onSuccess { list ->
+                settingsRepository.setKiloCatalogCache(SettingsJsonCodecs.encodeKiloCatalog(list), System.currentTimeMillis())
+                _effects.send(SettingsEffect.Toast("${list.size} Kilo free models synced"))
+            }.onFailure { err ->
+                _effects.send(SettingsEffect.Toast(err.message ?: "Kilo catalog failed"))
+            }
+            aiGateway.fetchModelsDevCatalog().onSuccess { map ->
+                settingsRepository.setModelsDevCache(SettingsJsonCodecs.encodeModelsDevMap(map), System.currentTimeMillis())
+            }
+            _uiState.update { it.copy(isRefreshingKiloCatalog = false) }
+        }
+    }
+
     private fun fetchEndpointModels(baseUrl: String, apiKey: String, isAnthropic: Boolean) {
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isFetchingEndpointModels = true,
-                    endpointCatalogError = null,
-                )
-            }
+            _uiState.update { it.copy(isFetchingEndpointModels = true, endpointCatalogError = null) }
             aiGateway.fetchEndpointModels(baseUrl, apiKey, isAnthropic)
                 .onSuccess { models ->
                     _uiState.update {
@@ -223,9 +311,7 @@ class SettingsViewModel(
 
     private fun verifyKey(key: String) {
         if (key.isEmpty()) {
-            _uiState.update {
-                it.copy(byokStatusIsError = true, byokStatusMessage = "API key is empty")
-            }
+            _uiState.update { it.copy(byokStatusIsError = true, byokStatusMessage = "API key is empty") }
             return
         }
         viewModelScope.launch {

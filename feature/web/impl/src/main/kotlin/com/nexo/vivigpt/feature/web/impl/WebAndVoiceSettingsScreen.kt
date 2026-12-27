@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -40,6 +41,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -61,6 +63,7 @@ import com.nexo.vivigpt.core.designsystem.components.ViviAmbientBackground
 import com.nexo.vivigpt.core.designsystem.components.ViviGlassCard
 import com.nexo.vivigpt.core.designsystem.components.ViviSubScreenTopBar
 import com.nexo.vivigpt.core.model.SearchDepth
+import com.nexo.vivigpt.core.model.SearchProviderKind
 import com.nexo.vivigpt.core.model.VoiceEngine
 import java.util.Locale
 
@@ -77,7 +80,10 @@ fun WebAndVoiceSettingsScreen(
     val context = LocalContext.current
     val samplePhrase = stringResource(R.string.voice_tts_sample_text)
     var groqDraft by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
+    val activeProviderKey = settings.searchApiKeysByProvider[settings.searchProvider] ?: settings.searchApiKey
+    var searchKeyDraft by remember(settings.searchProvider, activeProviderKey) { mutableStateOf(activeProviderKey) }
     var ttsReady by remember { mutableStateOf(false) }
+    val savedToastText = stringResource(R.string.web_api_key_saved)
 
     val tts = remember(context) {
         TextToSpeech(context.applicationContext) { status ->
@@ -159,6 +165,96 @@ fun WebAndVoiceSettingsScreen(
                                             modifier = Modifier.testTag("depth_chip_${depth.name.lowercase()}"),
                                         )
                                     }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                Text(
+                                    text = stringResource(R.string.web_provider_label),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    SearchProviderKind.entries.forEach { provider ->
+                                        FilterChip(
+                                            selected = settings.searchProvider == provider.id,
+                                            onClick = { viewModel.onEvent(WebVoiceUiEvent.SetSearchProvider(provider.id)) },
+                                            label = { Text(searchProviderLabel(provider)) },
+                                            modifier = Modifier.testTag("search_provider_chip_${provider.id}"),
+                                        )
+                                    }
+                                }
+                                AnimatedVisibility(visible = settings.searchProvider != SearchProviderKind.KEYLESS.id) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedTextField(
+                                            value = searchKeyDraft,
+                                            onValueChange = { searchKeyDraft = it },
+                                            label = { Text(stringResource(R.string.web_api_key_label)) },
+                                            placeholder = { Text(stringResource(R.string.providers_api_key_hint)) },
+                                            visualTransformation = PasswordVisualTransformation(),
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("search_api_key_input"),
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            OutlinedButton(
+                                                enabled = !state.verifyingKey && searchKeyDraft.isNotBlank(),
+                                                onClick = {
+                                                    viewModel.onEvent(
+                                                        WebVoiceUiEvent.VerifySearchApiKey(settings.searchProvider, searchKeyDraft),
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("search_api_key_verify_button"),
+                                            ) {
+                                                if (state.verifyingKey) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(16.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                } else {
+                                                    Text(stringResource(R.string.web_verify_key))
+                                                }
+                                            }
+                                            Button(
+                                                onClick = {
+                                                    viewModel.onEvent(
+                                                        WebVoiceUiEvent.SaveSearchApiKey(settings.searchProvider, searchKeyDraft),
+                                                    )
+                                                    android.widget.Toast.makeText(
+                                                        context,
+                                                        savedToastText,
+                                                        android.widget.Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                },
+                                                modifier = Modifier.testTag("search_api_key_save_button"),
+                                            ) {
+                                                Text(stringResource(R.string.providers_custom_save))
+                                            }
+                                        }
+                                    }
+                                }
+                                state.verifyStatus?.let { status ->
+                                    Text(
+                                        text = status,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (status.startsWith("Failed", ignoreCase = true)) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.primary
+                                        },
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { viewModel.onEvent(WebVoiceUiEvent.ClearWebCache) },
+                                    modifier = Modifier.testTag("web_clear_cache_button"),
+                                ) {
+                                    Text(stringResource(R.string.web_clear_cache))
                                 }
                                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                                 ToggleRow(
@@ -288,6 +384,19 @@ fun WebAndVoiceSettingsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun searchProviderLabel(provider: SearchProviderKind): String = when (provider) {
+    SearchProviderKind.KEYLESS -> stringResource(R.string.web_provider_keyless)
+    SearchProviderKind.TAVILY -> stringResource(R.string.web_provider_tavily)
+    SearchProviderKind.EXA -> stringResource(R.string.web_provider_exa)
+    SearchProviderKind.BRAVE -> stringResource(R.string.web_provider_brave)
+    SearchProviderKind.SERPER -> stringResource(R.string.web_provider_serper)
+    SearchProviderKind.SERPAPI -> stringResource(R.string.web_provider_serpapi)
+    SearchProviderKind.JINA -> stringResource(R.string.web_provider_jina)
+    SearchProviderKind.FIRECRAWL -> stringResource(R.string.web_provider_firecrawl)
+    SearchProviderKind.PERPLEXITY -> stringResource(R.string.web_provider_perplexity)
 }
 
 @Composable

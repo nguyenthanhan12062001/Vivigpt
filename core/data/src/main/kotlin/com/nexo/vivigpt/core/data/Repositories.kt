@@ -17,6 +17,7 @@ import com.nexo.vivigpt.core.model.ProviderUsageMetric
 import com.nexo.vivigpt.core.model.SavedAnswer
 import com.nexo.vivigpt.core.model.SearchDepth
 import com.nexo.vivigpt.core.model.StatsPeriod
+import com.nexo.vivigpt.core.model.SteeringMode
 import com.nexo.vivigpt.core.model.ThemeMode
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
 import com.nexo.vivigpt.core.model.TodoItem
@@ -46,12 +47,22 @@ interface SettingsRepository {
     suspend fun setOfflineWebSearchToggleInChat(enabled: Boolean)
     suspend fun setSearchProvider(providerId: String)
     suspend fun setSearchApiKey(key: String)
+    suspend fun setSearchApiKeyForProvider(providerId: String, key: String)
     suspend fun setVoiceEngine(engine: VoiceEngine)
     suspend fun setGroqApiKey(key: String)
     suspend fun setTtsRate(rate: Float)
     suspend fun setMemoryEnabled(enabled: Boolean)
     suspend fun setBiometricLockEnabled(enabled: Boolean)
+    suspend fun setBiometricRelockMinutes(minutes: Int)
     suspend fun setPersonalizationId(id: String)
+    suspend fun setKiloCatalogCache(catalogJson: String, updatedAtMs: Long)
+    suspend fun setModelsDevCache(modelsDevJson: String, updatedAtMs: Long)
+    suspend fun setModelVisibilityJson(json: String)
+    suspend fun setFallbackPolicyJson(json: String)
+    suspend fun setSteeringMode(mode: SteeringMode)
+    suspend fun setAutoCompactTokens(tokens: Int)
+    suspend fun setChatAgentsJson(json: String)
+    suspend fun setActiveAgentId(agentId: String)
 }
 
 interface ChatRepository {
@@ -71,14 +82,18 @@ interface ChatRepository {
     suspend fun archiveSession(sessionId: String)
     suspend fun deleteSession(sessionId: String)
     suspend fun toggleSaveAnswer(sessionId: String, message: ChatMessage)
+    suspend fun deleteMessage(sessionId: String, messageId: String)
     suspend fun searchMessages(query: String): List<ChatSessionSummary>
 }
 
 interface MemoryRepository {
     val memories: StateFlow<List<MemoryEntry>>
-    suspend fun addMemory(content: String, category: MemoryCategory = MemoryCategory.FACT)
+    suspend fun addMemory(content: String, category: MemoryCategory = MemoryCategory.FACT): MemoryEntry?
     suspend fun togglePin(id: String)
     suspend fun deleteMemory(id: String)
+    suspend fun recordMemoryUsage(ids: List<String>)
+    suspend fun consolidateMemories(): Int
+    suspend fun restoreConsolidatedMemories(): Int
 }
 
 interface UsageRepository {
@@ -90,8 +105,17 @@ interface UsageRepository {
         inputTokens: Long,
         outputTokens: Long,
         cachedTokens: Long = 0L,
+        cacheWriteTokens: Long = 0L,
+        cacheReported: Boolean = false,
         sessionId: String? = null,
     )
+}
+
+interface WebCacheRepository {
+    suspend fun getValid(cacheKey: String, nowMs: Long = System.currentTimeMillis()): String?
+    suspend fun put(cacheKey: String, kind: String, payloadJson: String, ttlMs: Long)
+    suspend fun pruneExpired(nowMs: Long = System.currentTimeMillis())
+    suspend fun clearAll()
 }
 
 interface LocalModelRepository {

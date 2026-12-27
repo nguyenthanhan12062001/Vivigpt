@@ -1,6 +1,8 @@
 package com.nexo.vivigpt.feature.settings.impl
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -32,27 +34,36 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.AutoFixHigh
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material.icons.outlined.Restore
+import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -67,6 +79,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.nexo.vivigpt.core.common.MemoryExportCodec
 import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.designsystem.components.ViviAmbientBackground
 import com.nexo.vivigpt.core.designsystem.components.ViviGlassCard
@@ -74,6 +87,7 @@ import com.nexo.vivigpt.core.designsystem.components.ViviScallopShape
 import com.nexo.vivigpt.core.designsystem.components.ViviSubScreenTopBar
 import com.nexo.vivigpt.core.model.MemoryCategory
 import com.nexo.vivigpt.core.model.MemoryEntry
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -84,6 +98,76 @@ fun MemoryScreen(
     BackHandler(onBack = onBack)
 
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val exportedTemplate = stringResource(R.string.memory_exported_toast)
+    val importedTemplate = stringResource(R.string.memory_imported_toast)
+    val importFailedTemplate = stringResource(R.string.memory_import_failed)
+
+    LaunchedEffect(viewModel) {
+        viewModel.effects.collect { effect ->
+            if (effect is SettingsEffect.Toast) {
+                snackbarHostState.showSnackbar(effect.message)
+            }
+        }
+    }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val payload = MemoryExportCodec.encode(state.memories, System.currentTimeMillis())
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(payload.toByteArray(Charsets.UTF_8))
+                    } ?: error("Cannot write backup")
+                }.onSuccess {
+                    snackbarHostState.showSnackbar(String.format(exportedTemplate, state.memories.size))
+                }.onFailure { err ->
+                    snackbarHostState.showSnackbar(String.format(importFailedTemplate, err.message ?: "error"))
+                }
+            }
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val raw = runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        ?: error("Cannot read backup")
+                }
+                raw.fold(
+                    onSuccess = { jsonText ->
+                        viewModel.onEvent(
+                            SettingsUiEvent.ImportMemoriesJson(jsonText) { result ->
+                                scope.launch {
+                                    result.fold(
+                                        onSuccess = { count ->
+                                            snackbarHostState.showSnackbar(String.format(importedTemplate, count))
+                                        },
+                                        onFailure = { err ->
+                                            snackbarHostState.showSnackbar(
+                                                String.format(importFailedTemplate, err.message ?: "invalid JSON"),
+                                            )
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    },
+                    onFailure = { err ->
+                        snackbarHostState.showSnackbar(String.format(importFailedTemplate, err.message ?: "error"))
+                    },
+                )
+            }
+        }
+    }
+
     var noteDraft by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
     var showMap by remember { mutableStateOf(false) }
@@ -92,9 +176,15 @@ fun MemoryScreen(
             MemoryCategory.entries.forEach { put(it, true) }
         }
     }
-    val grouped = remember(state.memories) {
+    val activeMemories = remember(state.memories) {
+        state.memories.filter { it.consolidatedInto == null }
+    }
+    val hasConsolidated = remember(state.memories) {
+        state.memories.any { it.consolidatedInto != null }
+    }
+    val grouped = remember(activeMemories) {
         MemoryCategory.entries.mapNotNull { cat ->
-            val entries = state.memories.filter { it.category == cat }
+            val entries = activeMemories.filter { it.category == cat }
             if (entries.isEmpty()) null else cat to entries
         }
     }
@@ -103,6 +193,7 @@ fun MemoryScreen(
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0),
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 ViviSubScreenTopBar(
                     title = stringResource(R.string.memory_title),
@@ -178,6 +269,72 @@ fun MemoryScreen(
                     if (state.memories.isNotEmpty()) {
                         item {
                             MemoryMapBanner(onClick = { showMap = true })
+                        }
+                    }
+
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { exportLauncher.launch("vivigpt_memories.json") },
+                                enabled = state.memories.isNotEmpty(),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("export_memories_button"),
+                            ) {
+                                Icon(Icons.Outlined.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.memory_export_json), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            OutlinedButton(
+                                onClick = { importLauncher.launch(arrayOf("application/json", "text/*")) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("import_memories_button"),
+                            ) {
+                                Icon(Icons.Outlined.Upload, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.size(6.dp))
+                                Text(stringResource(R.string.memory_import_json), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+
+                    if (activeMemories.size >= 3 || hasConsolidated) {
+                        item {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.onEvent(SettingsUiEvent.ConsolidateMemories) },
+                                    enabled = activeMemories.size >= 3,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("consolidate_memories_button"),
+                                ) {
+                                    Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text(stringResource(R.string.memory_consolidate), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (hasConsolidated) {
+                                    OutlinedButton(
+                                        onClick = { viewModel.onEvent(SettingsUiEvent.RestoreConsolidatedMemories) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 48.dp)
+                                            .testTag("restore_memories_button"),
+                                    ) {
+                                        Icon(Icons.Outlined.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.size(6.dp))
+                                        Text(stringResource(R.string.memory_restore), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
                         }
                     }
 
@@ -421,11 +578,42 @@ private fun MemoryRowCard(
                     .size(8.dp)
                     .background(accent, CircleShape),
             )
-            Text(
-                text = entry.content,
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f),
-            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = entry.content,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (entry.section.isNotBlank() || entry.useCount > 0 || entry.isSummary) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (entry.section.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = accent.copy(alpha = 0.14f),
+                            ) {
+                                Text(
+                                    text = entry.section,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accent,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (entry.useCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = scheme.surfaceContainerHighest,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.memory_use_count, entry.useCount),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             IconButton(onClick = onTogglePin) {
                 Icon(
                     imageVector = if (entry.isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,

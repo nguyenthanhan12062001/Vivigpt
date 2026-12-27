@@ -1,6 +1,7 @@
 package com.nexo.vivigpt.core.data
 
 import android.content.Context
+import com.nexo.vivigpt.core.common.MemoryPolicy
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.ChatSessionSummary
@@ -171,6 +172,13 @@ class LocalChatRepository(
         persist()
     }
 
+    override suspend fun deleteMessage(sessionId: String, messageId: String) = mutex.withLock {
+        val current = _messages.value[sessionId].orEmpty()
+        _messages.value = _messages.value + (sessionId to current.filterNot { it.id == messageId })
+        _savedAnswers.value = _savedAnswers.value.filterNot { it.id == messageId }
+        persist()
+    }
+
     override suspend fun searchMessages(query: String): List<ChatSessionSummary> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return _sessions.value.filterNot { it.isArchived }
@@ -238,20 +246,33 @@ class LocalMemoryRepository(
     private val _memories = MutableStateFlow(load())
     override val memories: StateFlow<List<MemoryEntry>> = _memories.asStateFlow()
 
-    override suspend fun addMemory(content: String, category: MemoryCategory) {
+    override suspend fun addMemory(content: String, category: MemoryCategory): MemoryEntry? =
         mutex.withLock {
             val trimmed = content.trim()
-            if (trimmed.isEmpty()) return@withLock
+            if (trimmed.isEmpty()) return@withLock null
+            val dup = MemoryPolicy.findDuplicate(trimmed, _memories.value)
+            if (dup != null) {
+                val now = System.currentTimeMillis()
+                _memories.value = _memories.value.map {
+                    if (it.id == dup.id) it.copy(useCount = it.useCount + 1, lastUsedAtMs = now) else it
+                }
+                persist()
+                return@withLock null
+            }
+            val now = System.currentTimeMillis()
             val entry = MemoryEntry(
                 id = UUID.randomUUID().toString(),
                 content = trimmed,
                 category = category,
-                createdAtMs = System.currentTimeMillis(),
+                createdAtMs = now,
+                useCount = 1,
+                lastUsedAtMs = now,
+                section = MemoryPolicy.sectionLabel(category),
             )
             _memories.value = listOf(entry) + _memories.value
             persist()
+            entry
         }
-    }
 
     override suspend fun togglePin(id: String) = mutex.withLock {
         _memories.value = _memories.value.map { if (it.id == id) it.copy(isPinned = !it.isPinned) else it }
@@ -261,6 +282,34 @@ class LocalMemoryRepository(
     override suspend fun deleteMemory(id: String) = mutex.withLock {
         _memories.value = _memories.value.filterNot { it.id == id }
         persist()
+    }
+
+    override suspend fun recordMemoryUsage(ids: List<String>) = mutex.withLock {
+        if (ids.isEmpty()) return@withLock
+        val targetIds = ids.toSet()
+        val now = System.currentTimeMillis()
+        _memories.value = _memories.value.map {
+            if (it.id in targetIds) it.copy(useCount = it.useCount + 1, lastUsedAtMs = now) else it
+        }
+        persist()
+    }
+
+    override suspend fun consolidateMemories(): Int = mutex.withLock {
+        val outcome = MemoryPolicy.consolidateBySection(_memories.value, nowMs = System.currentTimeMillis())
+        if (outcome.createdSummaries.isEmpty()) return@withLock 0
+        val updatedById = outcome.updatedOriginals.associateBy { it.id }
+        _memories.value = outcome.createdSummaries + _memories.value.map { updatedById[it.id] ?: it }
+        persist()
+        outcome.updatedOriginals.size
+    }
+
+    override suspend fun restoreConsolidatedMemories(): Int = mutex.withLock {
+        val restoredCount = _memories.value.count { it.consolidatedInto != null }
+        _memories.value = _memories.value
+            .filterNot { it.isSummary }
+            .map { if (it.consolidatedInto != null) it.copy(consolidatedInto = null) else it }
+        persist()
+        restoredCount
     }
 
     private fun load(): List<MemoryEntry> = runCatching {
@@ -293,10 +342,13 @@ class LocalUsageRepository(
         inputTokens: Long,
         outputTokens: Long,
         cachedTokens: Long,
+        cacheWriteTokens: Long,
+        cacheReported: Boolean,
         sessionId: String?,
     ) = mutex.withLock {
         val current = _metrics.value.toMutableList()
         val index = current.indexOfFirst { it.provider == provider && it.modelId == modelId }
+        val reportedInc = if (cacheReported || cachedTokens > 0L || cacheWriteTokens > 0L) 1L else 0L
         if (index >= 0) {
             val prev = current[index]
             current[index] = prev.copy(
@@ -304,6 +356,8 @@ class LocalUsageRepository(
                 inputTokens = prev.inputTokens + inputTokens,
                 outputTokens = prev.outputTokens + outputTokens,
                 cachedTokens = prev.cachedTokens + cachedTokens,
+                cacheWriteTokens = prev.cacheWriteTokens + cacheWriteTokens,
+                cacheReportedCount = prev.cacheReportedCount + reportedInc,
             )
         } else {
             current += ProviderUsageMetric(
@@ -313,6 +367,8 @@ class LocalUsageRepository(
                 inputTokens = inputTokens,
                 outputTokens = outputTokens,
                 cachedTokens = cachedTokens,
+                cacheWriteTokens = cacheWriteTokens,
+                cacheReportedCount = reportedInc,
             )
         }
         _metrics.value = current

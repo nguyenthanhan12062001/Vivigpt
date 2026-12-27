@@ -8,5 +8,22 @@ import kotlinx.serialization.Serializable
 data object WebVoiceSettingsRoute
 
 interface WebGroundingBridge {
-    suspend fun search(query: String, depth: SearchDepth): Result<List<WebCitation>>
+    suspend fun search(
+        query: String,
+        depth: SearchDepth,
+        providerId: String = "keyless",
+        apiKey: String = "",
+    ): Result<List<WebCitation>>
+
+    suspend fun fetchPage(
+        url: String,
+        tavilyExtractKey: String = "",
+    ): Result<String>
+
+    suspend fun verifySearchKey(
+        providerId: String,
+        apiKey: String,
+    ): Result<String>
+
+    suspend fun clearCache()
 }

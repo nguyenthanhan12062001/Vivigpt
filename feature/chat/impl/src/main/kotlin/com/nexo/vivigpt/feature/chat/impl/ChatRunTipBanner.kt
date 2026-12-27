@@ -171,7 +171,8 @@ internal fun ChatRunTipHost(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = stringResource(R.string.tips_dismiss),
-                            modifier = Modifier.size(16.dp),
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

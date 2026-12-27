@@ -3,10 +3,6 @@ package com.nexo.vivigpt.feature.chat.impl
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
@@ -31,26 +27,34 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DataSaverOn
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatQuote
-import androidx.compose.material.icons.outlined.Forum
-import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.TravelExplore
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -67,6 +71,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -74,12 +79,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.nexo.vivigpt.core.common.ModelPricing
 import com.nexo.vivigpt.core.designsystem.R
-import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
+import com.nexo.vivigpt.core.model.TodoItem
+import com.nexo.vivigpt.core.model.TodoStatus
 import kotlinx.coroutines.delay
 
 /**
@@ -131,6 +138,7 @@ internal fun TableScrollIndicator(scroll: ScrollState, inkColor: Color) {
 internal fun AnswerOutlineDropdown(
     headings: List<String>,
     inkColor: Color,
+    onJumpToHeading: (Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     if (headings.size < 3) return
@@ -183,16 +191,22 @@ internal fun AnswerOutlineDropdown(
                             overflow = TextOverflow.Ellipsis,
                         )
                     },
-                    onClick = { expanded = false },
+                    onClick = {
+                        expanded = false
+                        onJumpToHeading(idx)
+                    },
                 )
             }
         }
     }
 }
 
-/**
- * Staggered spring-animated follow-up row shown under the latest finished answer.
- */
+private object ShownFollowUps {
+    val keys = HashSet<String>()
+}
+
+private val FollowUpChipPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp)
+
 @Composable
 internal fun FollowUpActionStrip(
     messageKey: String,
@@ -201,133 +215,153 @@ internal fun FollowUpActionStrip(
     onDigDeeper: () -> Unit,
     onQuickQuote: () -> Unit,
 ) {
-    val rise = remember(messageKey) { Animatable(0f) }
-    LaunchedEffect(messageKey) {
-        delay(80L)
-        rise.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 420f))
+    val context = LocalContext.current
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalViviGlass.current
+    val setKey = remember(messageKey, followUps) {
+        (listOf(messageKey) + followUps).joinToString("\u0000")
     }
-    Column(
+    val animate = remember(setKey) {
+        android.provider.Settings.Global.getFloat(
+            context.contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        ) > 0f && ShownFollowUps.keys.add(setKey)
+    }
+
+    var order = 0
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 4.dp)
-            .graphicsLayer {
-                alpha = rise.value.coerceIn(0f, 1f)
-                translationY = (1f - rise.value) * 12.dp.toPx()
-            },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (followUps.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.rich_followups_label),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                followUps.forEach { question ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = LocalViviGlass.current.glassSurfaceElevated,
-                        border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.25f)),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSendFollowUp(question) }
-                            .testTag("follow_up_chip"),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                tint = ViviViolet,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = question,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Row(
+        FilledTonalButton(
+            onClick = onDigDeeper,
+            contentPadding = FollowUpChipPadding,
+            shape = RoundedCornerShape(50),
             modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .heightIn(min = 48.dp)
+                .hopIn(order++, animate)
+                .testTag("follow_up_dig_deeper"),
         ) {
-            FilledTonalButton(
-                onClick = onDigDeeper,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+            Icon(
+                imageVector = Icons.Outlined.TravelExplore,
+                contentDescription = null,
+                modifier = Modifier.size(ButtonDefaults.IconSize),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.chat_dig_deeper),
+                style = MaterialTheme.typography.labelLarge,
+                maxLines = 1,
+            )
+        }
+        followUps.forEach { question ->
+            OutlinedButton(
+                onClick = { onSendFollowUp(question) },
+                contentPadding = FollowUpChipPadding,
                 shape = RoundedCornerShape(50),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (glass.isDark) glass.glassBorder else scheme.outlineVariant,
+                ),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = glass.glassSurfaceElevated,
+                    contentColor = scheme.onSurface,
+                ),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
-                    .testTag("follow_up_dig_deeper"),
+                    .widthIn(max = 280.dp)
+                    .hopIn(order++, animate)
+                    .testTag("follow_up_chip"),
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.TravelExplore,
+                    imageVector = Icons.Outlined.AutoAwesome,
                     contentDescription = null,
-                    modifier = Modifier.size(ButtonDefaults.IconSize),
+                    tint = scheme.primary,
+                    modifier = Modifier.size(16.dp),
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = stringResource(R.string.chat_dig_deeper),
+                    text = question,
                     style = MaterialTheme.typography.labelLarge,
+                    color = scheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = LocalViviGlass.current.glassSurfaceElevated,
-                border = BorderStroke(1.dp, LocalViviGlass.current.glassBorder),
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(50))
-                    .clickable(onClick = onQuickQuote),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.FormatQuote,
-                        contentDescription = null,
-                        tint = ViviCyan,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.msg_quote_reply),
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                }
-            }
+        }
+        OutlinedButton(
+            onClick = onQuickQuote,
+            contentPadding = FollowUpChipPadding,
+            shape = RoundedCornerShape(50),
+            border = BorderStroke(
+                width = 1.dp,
+                color = if (glass.isDark) glass.glassBorder else scheme.outlineVariant,
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                containerColor = glass.glassSurfaceElevated,
+                contentColor = scheme.onSurface,
+            ),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .hopIn(order, animate),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.FormatQuote,
+                contentDescription = null,
+                tint = ViviCyan,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.msg_quote_reply),
+                style = MaterialTheme.typography.labelLarge,
+                color = scheme.onSurface,
+                maxLines = 1,
+            )
         }
     }
 }
 
-/**
- * Long-press sheet for sent user messages (Copy, Quote reply, Edit in composer).
- */
+@Composable
+private fun Modifier.hopIn(order: Int, animate: Boolean): Modifier {
+    val progress = remember { Animatable(if (animate) 0f else 1f) }
+    if (animate) {
+        LaunchedEffect(Unit) {
+            delay(order * 90L)
+            progress.animateTo(1f, spring(dampingRatio = 0.5f, stiffness = 480f))
+        }
+    }
+    return graphicsLayer {
+        val p = progress.value
+        alpha = p.coerceIn(0f, 1f)
+        translationY = (1f - p) * 14.dp.toPx()
+        scaleX = 0.85f + 0.15f * p
+        scaleY = 0.85f + 0.15f * p
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun UserMessageOptionsSheet(
     text: String,
+    isGenerating: Boolean = false,
     onCopy: () -> Unit,
     onQuote: () -> Unit,
+    onRetry: () -> Unit = {},
     onEditInComposer: () -> Unit,
+    onEditAndResend: () -> Unit,
+    onDelete: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var confirmDelete by remember { mutableStateOf(false) }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -363,10 +397,45 @@ internal fun UserMessageOptionsSheet(
             SheetActionRow(Icons.Outlined.FormatQuote, stringResource(R.string.msg_quote_reply)) {
                 onDismiss(); onQuote()
             }
+            if (!isGenerating) {
+                SheetActionRow(Icons.Outlined.Refresh, stringResource(R.string.chat_retry_prompt)) {
+                    onDismiss(); onRetry()
+                }
+            }
+            SheetActionRow(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.chat_edit_message_title)) {
+                onDismiss(); onEditAndResend()
+            }
             SheetActionRow(Icons.Outlined.Edit, stringResource(R.string.msg_edit_and_resend)) {
                 onDismiss(); onEditInComposer()
             }
+            SheetActionRow(Icons.Outlined.DeleteOutline, stringResource(R.string.chat_delete_message)) {
+                confirmDelete = true
+            }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(stringResource(R.string.chat_delete_message)) },
+            text = { Text(stringResource(R.string.chat_delete_message_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        onDismiss()
+                        onDelete()
+                    },
+                ) {
+                    Text(stringResource(R.string.chat_delete_confirm_btn), color = scheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) {
+                    Text(stringResource(R.string.providers_custom_cancel))
+                }
+            },
+        )
     }
 }
 
@@ -401,97 +470,87 @@ private fun SheetActionRow(icon: ImageVector, label: String, onClick: () -> Unit
     }
 }
 
-internal enum class QuickSlashCommand(val command: String, val icon: ImageVector) {
-    BTW("/btw", Icons.Outlined.Forum),
-    DEEP("/deep", Icons.Outlined.TravelExplore),
-    IMPROVE("/improve", Icons.Outlined.AutoAwesome),
-    COMPACT("/compact", Icons.Outlined.Compress),
-    QUOTA("/quota", Icons.Outlined.DataSaverOn),
-    MODELS("/models", Icons.Outlined.SmartToy),
-    CLEAR("/clear", Icons.Outlined.DeleteOutline),
-}
-
-/**
- * Animated floating command card displayed when the composer starts with `/`.
- */
 @Composable
-internal fun ComposerSlashMenu(
-    rawInput: String,
-    onSelect: (QuickSlashCommand) -> Unit,
+internal fun TaskPlanBanner(
+    todos: List<TodoItem>,
+    onToggleTodo: (String) -> Unit,
+    onClearTodos: () -> Unit,
 ) {
-    val visible = rawInput.startsWith("/") && !rawInput.contains(' ')
-    val filter = rawInput.removePrefix("/").lowercase()
-    val matches = remember(filter) {
-        QuickSlashCommand.entries.filter {
-            filter.isEmpty() || it.command.removePrefix("/").startsWith(filter)
-        }
-    }
-    AnimatedVisibility(
-        visible = visible && matches.isNotEmpty(),
-        enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-        exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut(),
+    if (todos.isEmpty()) return
+    val scheme = MaterialTheme.colorScheme
+    val glass = LocalViviGlass.current
+    val doneCount = todos.count { it.status == TodoStatus.COMPLETED }
+    var expanded by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable { expanded = !expanded }
+            .testTag("task_plan_banner"),
+        shape = RoundedCornerShape(18.dp),
+        color = glass.glassSurfaceElevated,
+        border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.28f)),
     ) {
-        val glass = LocalViviGlass.current
-        val scheme = MaterialTheme.colorScheme
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = 720.dp)
-                .testTag("slash_command_menu"),
-            shape = RoundedCornerShape(22.dp),
-            color = glass.glassSurfaceElevated,
-            border = BorderStroke(1.dp, glass.glassBorder),
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Column(
-                modifier = Modifier.padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.slash_menu_title),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = scheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                Icon(
+                    imageVector = Icons.Outlined.Checklist,
+                    contentDescription = null,
+                    tint = ViviViolet,
+                    modifier = Modifier.size(18.dp),
                 )
-                matches.forEach { cmd ->
-                    val subtitle = when (cmd) {
-                        QuickSlashCommand.BTW -> stringResource(R.string.slash_btw_sub)
-                        QuickSlashCommand.DEEP -> stringResource(R.string.slash_deep_sub)
-                        QuickSlashCommand.IMPROVE -> stringResource(R.string.slash_improve_sub)
-                        QuickSlashCommand.COMPACT -> stringResource(R.string.slash_compact_sub)
-                        QuickSlashCommand.QUOTA -> stringResource(R.string.slash_quota_sub)
-                        QuickSlashCommand.MODELS -> stringResource(R.string.slash_models_sub)
-                        QuickSlashCommand.CLEAR -> stringResource(R.string.slash_clear_sub)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onSelect(cmd) }
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
+                Text(
+                    text = if (doneCount == todos.size) {
+                        stringResource(R.string.chat_todos_all_done)
+                    } else {
+                        "${stringResource(R.string.chat_todos_title)} ($doneCount/${todos.size})"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IconButton(onClick = onClearTodos) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = stringResource(R.string.chat_queue_clear),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    todos.forEach { item ->
+                        val isDone = item.status == TodoStatus.COMPLETED
+                        Row(
                             modifier = Modifier
-                                .size(34.dp)
-                                .background(ViviViolet.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onToggleTodo(item.id) }
+                                .padding(horizontal = 6.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Icon(cmd.icon, contentDescription = null, tint = ViviViolet, modifier = Modifier.size(18.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = cmd.command,
-                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = JetBrainsMonoFontFamily),
-                                fontWeight = FontWeight.Bold,
-                                color = scheme.onSurface,
+                            Icon(
+                                imageVector = if (isDone) Icons.Filled.CheckCircle else Icons.Outlined.CheckBoxOutlineBlank,
+                                contentDescription = null,
+                                tint = if (isDone) glass.success else scheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = subtitle,
+                                text = item.content,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = scheme.onSurfaceVariant,
-                                maxLines = 1,
+                                color = if (isDone) scheme.onSurfaceVariant else scheme.onSurface,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -500,4 +559,122 @@ internal fun ComposerSlashMenu(
             }
         }
     }
+}
+
+@Composable
+internal fun CompactionBanner(onClick: () -> Unit) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = scheme.secondaryContainer.copy(alpha = 0.45f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .testTag("compaction_banner"),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = scheme.secondary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.chat_compacted_banner),
+                style = MaterialTheme.typography.labelMedium,
+                color = scheme.onSurface,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ContextAndCostDialog(
+    state: ChatUiState,
+    onCompactNow: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.chat_context_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val estCost = remember(
+                    state.activeModelLabel,
+                    state.settings.activeProvider,
+                    state.settings.activeModelId,
+                    state.sessionInputTokens,
+                    state.sessionOutputTokens,
+                    state.sessionCachedTokens,
+                ) {
+                    ModelPricing.estimateTurnCostUsd(
+                        modelId = state.settings.activeModelId.ifBlank { state.activeModelLabel },
+                        provider = state.settings.activeProvider,
+                        inputTokens = state.sessionInputTokens,
+                        outputTokens = state.sessionOutputTokens,
+                        cachedTokens = state.sessionCachedTokens,
+                    )
+                }
+                Text(
+                    text = stringResource(
+                        R.string.chat_cost_summary,
+                        state.sessionInputTokens,
+                        state.sessionOutputTokens,
+                        state.sessionCachedTokens,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                estCost?.let { usd ->
+                    Text(
+                        text = stringResource(R.string.chat_turn_cost, ModelPricing.formatUsd(usd)),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = ViviCyan,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+                HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.5f))
+                val fillPct = (state.estimatedContextFill * 100f).toInt().coerceIn(0, 100)
+                Text(
+                    text = "${state.messages.size} messages · ${state.activeModelLabel} · Context ~$fillPct% of ${state.activeContextWindow / 1000}K (auto-compact: ${state.settings.autoCompactTokens})",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+                if (state.compactionSummary.isNotBlank()) {
+                    Text(
+                        text = state.compactionSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = scheme.onSurface,
+                        maxLines = 8,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            if (state.messages.size >= 4) {
+                TextButton(
+                    onClick = {
+                        onCompactNow()
+                        onDismiss()
+                    },
+                    modifier = Modifier.testTag("context_compact_button"),
+                ) {
+                    Text("/compact")
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(R.string.msg_compaction_close))
+            }
+        },
+    )
 }

@@ -1,5 +1,7 @@
 package com.nexo.vivigpt.core.llm
 
+import android.graphics.BitmapFactory
+import android.util.Base64
 import android.util.Log
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
@@ -12,11 +14,18 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
-import com.nexo.vivigpt.core.common.SmartContextBudget
+import com.nexo.vivigpt.core.common.CompatHistory
+import com.nexo.vivigpt.core.common.ContextHygiene
+import com.nexo.vivigpt.core.common.RetryAfterParser
+import com.nexo.vivigpt.core.common.ThinkingSpecs
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppSettingsState
+import com.nexo.vivigpt.core.model.CatalogModelInfo
 import com.nexo.vivigpt.core.model.ChatMessage
+import com.nexo.vivigpt.core.model.FallbackPolicy
+import com.nexo.vivigpt.core.model.HarnessRateLimitInfo
 import com.nexo.vivigpt.core.model.MessageRole
+import com.nexo.vivigpt.core.model.PendingAttachment
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,8 +46,8 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -56,7 +65,11 @@ sealed interface LlmStreamEvent {
         val inputTokens: Long = 0L,
         val outputTokens: Long = 0L,
         val cachedTokens: Long = 0L,
+        val cacheWriteTokens: Long = 0L,
+        val cacheReported: Boolean = false,
         val reasoningText: String = "",
+        val reasoningTokens: Long = 0L,
+        val fallbackModelUsed: String? = null,
     ) : LlmStreamEvent
 }
 
@@ -64,12 +77,14 @@ class AiGatewayException(
     val code: ErrorCode,
     message: String,
     cause: Throwable? = null,
+    val harnessLimitInfo: HarnessRateLimitInfo? = null,
 ) : Exception(message, cause) {
     enum class ErrorCode {
         FIREBASE_DISABLED,
         MISSING_BYOK_KEY,
         OFFLINE_ENGINE_PENDING,
         TIMEOUT,
+        HARNESS_FREE_LIMIT,
         NETWORK_OR_API,
     }
 }
@@ -80,6 +95,8 @@ interface AiGateway {
         userPrompt: String,
         systemInstruction: String,
         settings: AppSettingsState,
+        attachments: List<PendingAttachment> = emptyList(),
+        sessionSeed: String = "default",
     ): Flow<LlmStreamEvent>
 
     suspend fun verifyGeminiByokKey(apiKey: String): Result<Int>
@@ -89,6 +106,10 @@ interface AiGateway {
         apiKey: String,
         isAnthropic: Boolean,
     ): Result<List<String>>
+
+    suspend fun fetchKiloFreeCatalog(): Result<List<CatalogModelInfo>>
+
+    suspend fun fetchModelsDevCatalog(): Result<Map<String, CatalogModelInfo>>
 }
 
 class ViviAiGateway(
@@ -97,21 +118,28 @@ class ViviAiGateway(
 
     private val okHttp = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private val json = Json { ignoreUnknownKeys = true }
     private val anthropicGateway by lazy { AnthropicCompatGateway(okHttp, json) }
+    private val responsesGateway by lazy { OpenAiResponsesGateway(okHttp, json) }
+    private val geminiByokGateway by lazy { GeminiByokGateway(okHttp, json) }
+    private val catalogClient by lazy { KiloAndModelsDevCatalogClient(okHttp) }
 
     private fun createFirebaseModel(
         modelName: String,
         level: ThinkingLevel,
         systemInstruction: String,
+        enableThoughtSummaries: Boolean = level != ThinkingLevel.MINIMAL,
     ): GenerativeModel = Firebase.ai.generativeModel(
         modelName = modelName,
         generationConfig = generationConfig {
             thinkingConfig = thinkingConfig {
                 thinkingLevel = level
+                if (enableThoughtSummaries) {
+                    includeThoughts = true
+                }
             }
         },
         systemInstruction = if (systemInstruction.isNotBlank()) {
@@ -121,21 +149,12 @@ class ViviAiGateway(
         },
     )
 
-    // Lazy default models aligned with firebase-ai-logic-android ThinkingLevel constraints
     private val defaultPrimaryFirebaseModel by lazy {
-        createFirebaseModel(
-            modelName = "gemini-4-hydrogen",
-            level = ThinkingLevel.LOW,
-            systemInstruction = "",
-        )
+        createFirebaseModel("gemini-4-hydrogen", ThinkingLevel.LOW, "", enableThoughtSummaries = true)
     }
 
     private val defaultFallbackFirebaseModel by lazy {
-        createFirebaseModel(
-            modelName = "gemini-3.5-flash-lite",
-            level = ThinkingLevel.MINIMAL,
-            systemInstruction = "",
-        )
+        createFirebaseModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, "", enableThoughtSummaries = false)
     }
 
     override fun streamChat(
@@ -143,7 +162,79 @@ class ViviAiGateway(
         userPrompt: String,
         systemInstruction: String,
         settings: AppSettingsState,
+        attachments: List<PendingAttachment>,
+        sessionSeed: String,
     ): Flow<LlmStreamEvent> = flow {
+        val enrichedPrompt = buildPromptWithDocuments(userPrompt, attachments)
+        val imageAttachments = attachments.filter { it.isImage && it.base64Data.isNotBlank() }
+
+        val fallbackPolicy = runCatching {
+            json.decodeFromString<FallbackPolicy>(settings.fallbackPolicyJson)
+        }.getOrDefault(FallbackPolicy())
+
+        val candidateTargets = buildList {
+            add(settings.activeProvider to settings.activeModelId)
+            if (fallbackPolicy.enabled && fallbackPolicy.targets.isNotEmpty()) {
+                fallbackPolicy.targets.take(fallbackPolicy.maxFallbacks.coerceIn(1, 4)).forEach { target ->
+                    if (target.provider != settings.activeProvider || target.modelId != settings.activeModelId) {
+                        add(target.provider to target.modelId)
+                    }
+                }
+            }
+        }
+
+        var lastError: Throwable? = null
+        for ((index, candidate) in candidateTargets.withIndex()) {
+            val (provider, modelId) = candidate
+            val candidateSettings = settings.copy(activeProvider = provider, activeModelId = modelId)
+            var emittedAnyForCandidate = false
+            val isFallbackAttempt = index > 0
+            try {
+                executeSingleProviderStream(
+                    history = history,
+                    userPrompt = enrichedPrompt,
+                    systemInstruction = systemInstruction,
+                    settings = candidateSettings,
+                    imageAttachments = imageAttachments,
+                    sessionSeed = sessionSeed,
+                ) { ev ->
+                    if (ev is LlmStreamEvent.Delta || ev is LlmStreamEvent.ReasoningDelta) {
+                        emittedAnyForCandidate = true
+                    }
+                    if (ev is LlmStreamEvent.Completed && isFallbackAttempt) {
+                        emit(ev.copy(fallbackModelUsed = modelId))
+                    } else {
+                        emit(ev)
+                    }
+                }
+                return@flow
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                lastError = e
+                val canTryFallback = !emittedAnyForCandidate &&
+                    index < candidateTargets.lastIndex &&
+                    (e is AiGatewayException && e.code in setOf(
+                        AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT,
+                        AiGatewayException.ErrorCode.TIMEOUT,
+                        AiGatewayException.ErrorCode.NETWORK_OR_API,
+                    ))
+                if (!canTryFallback) throw e
+                Log.w(TAG, "Failing over from $provider/$modelId -> ${candidateTargets[index + 1]}")
+            }
+        }
+        throw (lastError ?: AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "All providers failed."))
+    }
+
+    private suspend fun executeSingleProviderStream(
+        history: List<ChatMessage>,
+        userPrompt: String,
+        systemInstruction: String,
+        settings: AppSettingsState,
+        imageAttachments: List<PendingAttachment>,
+        sessionSeed: String,
+        emitEvent: suspend (LlmStreamEvent) -> Unit,
+    ) {
         when (settings.activeProvider) {
             AiProviderKind.GEMINI_FREE_FIREBASE -> {
                 if (!firebaseBuildEnabled || !settings.firebaseFreeEnabled) {
@@ -152,28 +243,27 @@ class ViviAiGateway(
                         "Gemini Free (Firebase) is disabled.",
                     )
                 }
-                streamViaFirebase(history, userPrompt, systemInstruction, settings.thinkingLevel) { emit(it) }
+                streamViaFirebase(
+                    history = history,
+                    userPrompt = userPrompt,
+                    systemInstruction = systemInstruction,
+                    requestedLevel = settings.thinkingLevel,
+                    imageAttachments = imageAttachments,
+                    emitEvent = emitEvent,
+                )
             }
 
             AiProviderKind.GEMINI_BYOK -> {
-                val key = settings.geminiByokKey.trim()
-                if (key.isEmpty()) {
-                    throw AiGatewayException(
-                        AiGatewayException.ErrorCode.MISSING_BYOK_KEY,
-                        "Gemini BYOK API key is missing.",
-                    )
-                }
                 val modelId = settings.activeModelId.ifBlank { settings.geminiByokModelId }
-                val result = callGeminiByok(key, modelId, history, userPrompt, systemInstruction)
-                emit(LlmStreamEvent.Delta(result.text))
-                emit(
-                    LlmStreamEvent.Completed(
-                        fullText = result.text,
-                        modelUsed = modelId,
-                        inputTokens = result.inputTokens,
-                        outputTokens = result.outputTokens,
-                        cachedTokens = result.cachedTokens,
-                    ),
+                geminiByokGateway.streamGeminiByok(
+                    rawApiKey = settings.geminiByokKey,
+                    modelId = modelId,
+                    history = history,
+                    userPrompt = userPrompt,
+                    systemInstruction = systemInstruction,
+                    thinkingLevel = settings.thinkingLevel,
+                    imageAttachments = imageAttachments,
+                    emitEvent = emitEvent,
                 )
             }
 
@@ -181,20 +271,42 @@ class ViviAiGateway(
                 val custom = settings.customEndpoints.firstOrNull {
                     !it.isAnthropic && it.modelId == settings.activeModelId
                 }
-                val url = custom?.baseUrl?.trimEnd('/')?.let {
-                    if (it.endsWith("/chat/completions")) it else "$it/chat/completions"
-                } ?: "https://api.kilo.ai/api/gateway/chat/completions"
-                val modelId = custom?.modelId ?: settings.activeModelId.ifBlank { "kilo-auto/free" }
+                val resolvedModelId = custom?.modelId ?: settings.activeModelId.ifBlank { "kilo-auto/free" }
+                if (custom != null && custom.useResponsesApi) {
+                    responsesGateway.streamResponses(
+                        baseUrl = custom.baseUrl,
+                        apiKey = custom.apiKey,
+                        modelId = resolvedModelId,
+                        history = history,
+                        userPrompt = userPrompt,
+                        systemInstruction = systemInstruction,
+                        thinkingLevel = settings.thinkingLevel,
+                        sessionCacheSeed = sessionSeed,
+                        imageAttachments = imageAttachments,
+                        emitEvent = emitEvent,
+                    )
+                    return
+                }
+                val url = when {
+                    custom != null -> custom.baseUrl.trimEnd('/').let {
+                        if (it.endsWith("/chat/completions")) it else "$it/chat/completions"
+                    }
+                    resolvedModelId.equals("openai-fast", ignoreCase = true) -> KiloCatalogUrls.POLLINATIONS_CHAT_URL
+                    else -> KiloCatalogUrls.KILO_CHAT_URL
+                }
                 val apiKey = custom?.apiKey?.takeIf { it.isNotBlank() }
                 streamOpenAiCompatible(
                     url = url,
-                    apiKey = apiKey,
-                    modelId = modelId,
+                    rawApiKey = apiKey,
+                    modelId = resolvedModelId,
                     history = history,
                     userPrompt = userPrompt,
                     systemInstruction = systemInstruction,
+                    thinkingLevel = settings.thinkingLevel,
                     freeGateway = settings.activeProvider == AiProviderKind.KILO_GATEWAY,
-                    emitEvent = { emit(it) },
+                    sessionSeed = sessionSeed,
+                    imageAttachments = imageAttachments,
+                    emitEvent = emitEvent,
                 )
             }
 
@@ -214,7 +326,8 @@ class ViviAiGateway(
                     userPrompt = userPrompt,
                     systemInstruction = systemInstruction,
                     thinkingLevel = settings.thinkingLevel,
-                    emitEvent = { emit(it) },
+                    imageAttachments = imageAttachments,
+                    emitEvent = emitEvent,
                 )
             }
 
@@ -232,41 +345,69 @@ class ViviAiGateway(
         userPrompt: String,
         systemInstruction: String,
         requestedLevel: ThinkingLevelOption,
+        imageAttachments: List<PendingAttachment>,
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
-        // gemini-4-hydrogen rejects ThinkingLevel.MINIMAL / OFF with HTTP 400 -> clamp safely to LOW..HIGH
-        val primaryLevel = when (requestedLevel) {
-            ThinkingLevelOption.HIGH -> ThinkingLevel.HIGH
+        val clamped = ThinkingSpecs.clampLevel("gemini-4-hydrogen", requestedLevel)
+        val primaryLevel = when (clamped) {
+            ThinkingLevelOption.HIGH, ThinkingLevelOption.XHIGH, ThinkingLevelOption.MAX -> ThinkingLevel.HIGH
             ThinkingLevelOption.MEDIUM -> ThinkingLevel.MEDIUM
             else -> ThinkingLevel.LOW
         }
         val primary = if (systemInstruction.isBlank() && primaryLevel == ThinkingLevel.LOW) {
             defaultPrimaryFirebaseModel
         } else {
-            createFirebaseModel("gemini-4-hydrogen", primaryLevel, systemInstruction)
+            createFirebaseModel("gemini-4-hydrogen", primaryLevel, systemInstruction, enableThoughtSummaries = true)
         }
         val fallback = if (systemInstruction.isBlank()) {
             defaultFallbackFirebaseModel
         } else {
-            createFirebaseModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemInstruction)
+            createFirebaseModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, systemInstruction, enableThoughtSummaries = false)
         }
 
-        val firebaseHistory: List<Content> = history
-            .filter { !it.isError && it.text.isNotBlank() }
-            .takeLast(20)
-            .map { msg ->
-                val role = if (msg.role == MessageRole.USER) "user" else "model"
-                content(role) { text(msg.text) }
-            }
+        val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
+        val firebaseHistory: List<Content> = cleanHistory.takeLast(20).map { msg ->
+            val role = if (msg.role == MessageRole.USER) "user" else "model"
+            content(role) { text(msg.text) }
+        }
+
+        val bitmaps = imageAttachments.mapNotNull { attachment ->
+            runCatching {
+                val bytes = Base64.decode(attachment.base64Data, Base64.NO_WRAP)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
+
+        val outgoingContent: Content = content("user") {
+            bitmaps.forEach { image(it) }
+            text(userPrompt)
+        }
 
         suspend fun runStream(model: GenerativeModel, modelName: String): String {
             val buffer = StringBuilder()
+            val thoughtBuffer = StringBuilder()
+            var inputTokens = 0L
+            var outputTokens = 0L
+            var cachedTokens = 0L
+            var thoughtsTokens = 0L
             val chat = model.startChat(history = firebaseHistory)
-            chat.sendMessageStream(userPrompt).collect { chunk ->
+            val stream = if (bitmaps.isNotEmpty()) chat.sendMessageStream(outgoingContent) else chat.sendMessageStream(userPrompt)
+            stream.collect { chunk ->
+                val thoughtDelta = chunk.thoughtSummary
+                if (!thoughtDelta.isNullOrEmpty()) {
+                    thoughtBuffer.append(thoughtDelta)
+                    emitEvent(LlmStreamEvent.ReasoningDelta(thoughtDelta))
+                }
                 val delta = chunk.text
                 if (!delta.isNullOrEmpty()) {
                     buffer.append(delta)
                     emitEvent(LlmStreamEvent.Delta(delta))
+                }
+                chunk.usageMetadata?.let { usage ->
+                    if (usage.promptTokenCount > 0) inputTokens = usage.promptTokenCount.toLong()
+                    usage.candidatesTokenCount?.let { if (it > 0) outputTokens = it.toLong() }
+                    if (usage.cachedContentTokenCount > 0) cachedTokens = usage.cachedContentTokenCount.toLong()
+                    if (usage.thoughtsTokenCount > 0) thoughtsTokens = usage.thoughtsTokenCount.toLong()
                 }
             }
             val result = buffer.toString()
@@ -277,17 +418,19 @@ class ViviAiGateway(
                 LlmStreamEvent.Completed(
                     fullText = result,
                     modelUsed = modelName,
-                    inputTokens = estimateTokens(userPrompt),
-                    outputTokens = estimateTokens(result),
+                    inputTokens = inputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
+                    outputTokens = outputTokens.takeIf { it > 0L } ?: estimateTokens(result),
+                    cachedTokens = cachedTokens,
+                    cacheReported = cachedTokens > 0L,
+                    reasoningText = thoughtBuffer.toString(),
+                    reasoningTokens = thoughtsTokens,
                 ),
             )
             return result
         }
 
         try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
-                runStream(primary, "gemini-4-hydrogen")
-            }
+            withTimeout(PRIMARY_TIMEOUT_MS) { runStream(primary, "gemini-4-hydrogen") }
             return
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
@@ -295,19 +438,13 @@ class ViviAiGateway(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (!isTransientAiFailure(e)) {
-                Log.e(TAG, "Non-transient Firebase AI failure", e)
-                throw e
-            }
+            if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Transient Firebase AI failure; failing over to gemini-3.5-flash-lite", e)
         }
 
         try {
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                runStream(fallback, "gemini-3.5-flash-lite")
-            }
+            withTimeout(FALLBACK_TIMEOUT_MS) { runStream(fallback, "gemini-3.5-flash-lite") }
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Fallback Firebase model timed out", e)
             throw AiGatewayException(AiGatewayException.ErrorCode.TIMEOUT, "Request timed out.", e)
         } catch (e: CancellationException) {
             throw e
@@ -316,29 +453,20 @@ class ViviAiGateway(
 
     override suspend fun verifyGeminiByokKey(apiKey: String): Result<Int> = withContext(Dispatchers.IO) {
         runCatching {
-            val clean = apiKey.trim()
-            require(clean.isNotEmpty()) { "Empty API key" }
+            val firstKey = SseStreamHelpers.parsePooledKeys(apiKey).firstOrNull().orEmpty()
+            require(firstKey.isNotEmpty()) { "Empty API key" }
             val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models?key=$clean")
+                .url("https://generativelanguage.googleapis.com/v1beta/models?key=$firstKey")
                 .get()
                 .build()
             okHttp.newCall(request).execute().use { response ->
                 val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    error("HTTP ${response.code}")
-                }
+                if (!response.isSuccessful) error("HTTP ${response.code}")
                 val root = json.parseToJsonElement(body).jsonObject
                 root["models"]?.jsonArray?.size ?: 0
             }
         }
     }
-
-    private data class GeminiByokResult(
-        val text: String,
-        val inputTokens: Long,
-        val outputTokens: Long,
-        val cachedTokens: Long,
-    )
 
     override suspend fun fetchEndpointModels(
         baseUrl: String,
@@ -355,151 +483,71 @@ class ViviAiGateway(
                     else -> "$cleanBase/models"
                 }
                 val builder = Request.Builder().url(url).get()
-                if (apiKey.isNotBlank()) {
-                    builder.header("Authorization", "Bearer ${apiKey.trim()}")
+                val firstKey = SseStreamHelpers.parsePooledKeys(apiKey).firstOrNull()
+                if (!firstKey.isNullOrBlank()) {
+                    builder.header("Authorization", "Bearer $firstKey")
                 }
                 okHttp.newCall(builder.build()).execute().use { res ->
                     val raw = res.body?.string().orEmpty()
                     if (!res.isSuccessful) error("HTTP ${res.code}: ${extractErrorMessage(raw)}")
                     val obj = json.parseToJsonElement(raw).jsonObject
                     val data = obj["data"]?.jsonArray ?: JsonArray(emptyList())
-                    data.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }
-                        .distinct()
-                        .sorted()
+                    data.mapNotNull { it.jsonObject["id"]?.jsonPrimitive?.contentOrNull }.distinct().sorted()
                 }
             }
         }
     }
 
-    private suspend fun callGeminiByok(
-        apiKey: String,
-        modelId: String,
-        history: List<ChatMessage>,
-        userPrompt: String,
-        systemInstruction: String,
-    ): GeminiByokResult {
-        val contents = buildJsonArray {
-            history.filter { !it.isError && it.text.isNotBlank() }.takeLast(16).forEach { msg ->
-                add(
-                    buildJsonObject {
-                        put("role", if (msg.role == MessageRole.USER) "user" else "model")
-                        put("parts", buildJsonArray { add(buildJsonObject { put("text", msg.text) }) })
-                    },
-                )
-            }
-            add(
-                buildJsonObject {
-                    put("role", "user")
-                    put("parts", buildJsonArray { add(buildJsonObject { put("text", userPrompt) }) })
-                },
-            )
-        }
+    override suspend fun fetchKiloFreeCatalog(): Result<List<CatalogModelInfo>> =
+        catalogClient.fetchKiloFreeCatalog()
 
-        val payload = buildJsonObject {
-            put("contents", contents)
-            if (systemInstruction.isNotBlank()) {
-                put(
-                    "systemInstruction",
-                    buildJsonObject {
-                        put("parts", buildJsonArray { add(buildJsonObject { put("text", systemInstruction) }) })
-                    },
-                )
-            }
-        }
-
-        val req = Request.Builder()
-            .url("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-            .build()
-
-        val maxAttempts = 1 + LlmRetryPolicy.MAX_STANDARD_RETRIES
-        var lastError: AiGatewayException? = null
-        for (attempt in 1..maxAttempts) {
-            currentCoroutineContext().ensureActive()
-            var retryDelayMs: Long? = null
-            try {
-                val reply = withContext(Dispatchers.IO) {
-                    okHttp.newCall(req).execute().use { response ->
-                        val raw = response.body?.string().orEmpty()
-                        if (!response.isSuccessful) {
-                            val msg = "Gemini BYOK HTTP ${response.code}: ${extractErrorMessage(raw)}"
-                            val retryAfter = response.header("Retry-After")?.toLongOrNull()
-                            if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(null, msg, response.code)) {
-                                retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retryAfter, freeGateway = false)
-                                return@use null
-                            }
-                            throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
-                        }
-                        val root = json.parseToJsonElement(raw).jsonObject
-                        val candidates = root["candidates"]?.jsonArray ?: JsonArray(emptyList())
-                        val parts = candidates.firstOrNull()?.jsonObject
-                            ?.get("content")?.jsonObject
-                            ?.get("parts")?.jsonArray
-                            ?: JsonArray(emptyList())
-                        val text = parts.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.content.orEmpty() }
-                            .ifBlank { error("Empty Gemini BYOK response") }
-                        val usage = root["usageMetadata"] as? JsonObject
-                        val inputTok = usage?.get("promptTokenCount")?.jsonPrimitive?.longOrNull
-                            ?: estimateTokens(userPrompt)
-                        val outputTok = usage?.get("candidatesTokenCount")?.jsonPrimitive?.longOrNull
-                            ?: estimateTokens(text)
-                        val cachedTok = usage?.get("cachedContentTokenCount")?.jsonPrimitive?.longOrNull ?: 0L
-                        GeminiByokResult(
-                            text = text,
-                            inputTokens = inputTok,
-                            outputTokens = outputTok,
-                            cachedTokens = cachedTok,
-                        )
-                    }
-                }
-                if (reply != null) return reply
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AiGatewayException) {
-                throw e
-            } catch (e: Exception) {
-                if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(e, e.message)) {
-                    retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, freeGateway = false)
-                    lastError = AiGatewayException(
-                        AiGatewayException.ErrorCode.NETWORK_OR_API,
-                        e.message ?: "Gemini BYOK request failed",
-                        e,
-                    )
-                } else {
-                    throw AiGatewayException(
-                        AiGatewayException.ErrorCode.NETWORK_OR_API,
-                        e.message ?: "Gemini BYOK request failed",
-                        e,
-                    )
-                }
-            }
-            val waitMs = retryDelayMs ?: break
-            Log.w(TAG, "Retrying Gemini BYOK attempt=$attempt after ${waitMs}ms")
-            delay(waitMs)
-        }
-        throw lastError ?: AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Gemini BYOK failed")
-    }
+    override suspend fun fetchModelsDevCatalog(): Result<Map<String, CatalogModelInfo>> =
+        catalogClient.fetchModelsDevCatalog()
 
     private suspend fun streamOpenAiCompatible(
         url: String,
-        apiKey: String?,
+        rawApiKey: String?,
         modelId: String,
         history: List<ChatMessage>,
         userPrompt: String,
         systemInstruction: String,
+        thinkingLevel: ThinkingLevelOption,
         freeGateway: Boolean,
+        sessionSeed: String,
+        imageAttachments: List<PendingAttachment>,
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
+        val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
+        val isOpenRouter = "openrouter.ai" in url.lowercase()
+        val isPollinations = "pollinations.ai" in url.lowercase()
+        val keys = SseStreamHelpers.parsePooledKeys(rawApiKey)
+        val cacheKey = SseStreamHelpers.stablePromptCacheKey(
+            if (freeGateway) AiProviderKind.KILO_GATEWAY else AiProviderKind.OPENAI_COMPAT,
+            sessionSeed,
+        )
+
         val messages = buildJsonArray {
             if (systemInstruction.isNotBlank()) {
                 add(
                     buildJsonObject {
                         put("role", "system")
-                        put("content", systemInstruction)
+                        if (isOpenRouter) {
+                            putJsonArray("content") {
+                                add(
+                                    buildJsonObject {
+                                        put("type", "text")
+                                        put("text", systemInstruction)
+                                        putJsonObject("cache_control") { put("type", "ephemeral") }
+                                    },
+                                )
+                            }
+                        } else {
+                            put("content", systemInstruction)
+                        }
                     },
                 )
             }
-            history.filter { !it.isError && it.text.isNotBlank() }.takeLast(16).forEach { msg ->
+            cleanHistory.takeLast(18).forEach { msg ->
                 add(
                     buildJsonObject {
                         put("role", if (msg.role == MessageRole.USER) "user" else "assistant")
@@ -510,34 +558,77 @@ class ViviAiGateway(
             add(
                 buildJsonObject {
                     put("role", "user")
-                    put("content", userPrompt)
+                    if (imageAttachments.isEmpty()) {
+                        put("content", userPrompt)
+                    } else {
+                        put(
+                            "content",
+                            buildJsonArray {
+                                add(
+                                    buildJsonObject {
+                                        put("type", "text")
+                                        put("text", userPrompt)
+                                    },
+                                )
+                                imageAttachments.forEach { img ->
+                                    val mime = img.mimeType.ifBlank { "image/jpeg" }
+                                    add(
+                                        buildJsonObject {
+                                            put("type", "image_url")
+                                            putJsonObject("image_url") {
+                                                put("url", "data:$mime;base64,${img.base64Data}")
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    }
                 },
             )
         }
+
+        val reasoningEffort = ThinkingSpecs.openAiReasoningEffort(modelId, thinkingLevel)
         val payload = buildJsonObject {
             put("model", modelId)
             put("messages", messages)
             put("stream", true)
-            putJsonObject("stream_options") { put("include_usage", true) }
+            if (!isPollinations) {
+                putJsonObject("stream_options") { put("include_usage", true) }
+                put("prompt_cache_key", cacheKey)
+                put("user", cacheKey)
+                val lowerModel = modelId.lowercase()
+                val supportsReasoningEffortParam = listOf(
+                    "reason", "r1", "thinking", "gpt-5", "gpt-oss", "o1", "o3", "o4",
+                    "gemini", "claude-3-7", "claude-4", "claude-sonnet-4", "claude-opus-4",
+                    "qwen3", "qwq", "deepseek", "kilo", "glm", "kimi",
+                ).any { it in lowerModel }
+                if (reasoningEffort != null && supportsReasoningEffortParam) {
+                    put("reasoning_effort", reasoningEffort)
+                }
+            }
         }
-        val builder = Request.Builder()
-            .url(url)
-            .header("Accept", "text/event-stream")
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-        if (!apiKey.isNullOrBlank()) {
-            builder.header("Authorization", "Bearer $apiKey")
-        }
-        val request = builder.build()
+        val payloadString = payload.toString()
 
-        val maxAttempts = 1 + if (freeGateway) {
-            LlmRetryPolicy.MAX_FREE_GATEWAY_RETRIES
-        } else {
-            LlmRetryPolicy.MAX_STANDARD_RETRIES
-        }
+        val maxAttempts = maxOf(
+            1 + if (freeGateway) LlmRetryPolicy.MAX_FREE_GATEWAY_RETRIES else LlmRetryPolicy.MAX_STANDARD_RETRIES,
+            keys.size,
+        )
         var lastError: AiGatewayException? = null
 
         for (attempt in 1..maxAttempts) {
             currentCoroutineContext().ensureActive()
+            val activeKey = if (keys.isEmpty()) null else keys[(attempt - 1) % keys.size]
+            val builder = Request.Builder()
+                .url(url)
+                .header("Accept", "text/event-stream")
+                .header("User-Agent", "ViviGpt-Android/1.0")
+                .post(payloadString.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            if (!activeKey.isNullOrBlank()) {
+                builder.header("Authorization", "Bearer $activeKey")
+            }
+            val request = builder.build()
+
             var retryDelayMs: Long? = null
             var emittedAny = false
 
@@ -547,11 +638,44 @@ class ViviAiGateway(
                     if (!res.isSuccessful) {
                         val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
                         val msg = "Gateway HTTP ${res.code}: ${extractErrorMessage(raw)}"
-                        val retryAfter = res.header("Retry-After")?.toLongOrNull()
-                        if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(null, msg, res.code)) {
-                            retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retryAfter, freeGateway)
+                        val harnessClass = RetryAfterParser.classifyHarnessError(
+                            httpStatus = res.code,
+                            responseBody = raw,
+                            retryAfterHeader = res.header("Retry-After"),
+                        )
+                        if (freeGateway && harnessClass != null && harnessClass.isQuotaExhausted) {
+                            throw AiGatewayException(
+                                code = AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT,
+                                message = msg,
+                                harnessLimitInfo = HarnessRateLimitInfo(
+                                    modelId = modelId,
+                                    isQuotaExhausted = true,
+                                    retryAfterSeconds = harnessClass.retryAfterSeconds,
+                                    detail = extractErrorMessage(raw),
+                                ),
+                            )
+                        }
+                        val retrySec = RetryAfterParser.parseRetryAfterSeconds(res.header("Retry-After"), raw)
+                        val isKeyRotatable = (res.code == 401 || res.code == 429) && keys.size > 1
+                        if (attempt < maxAttempts && (isKeyRotatable || LlmRetryPolicy.isRetryableFailure(null, msg, res.code))) {
+                            retryDelayMs = if (isKeyRotatable && res.code == 401) 350L else {
+                                LlmRetryPolicy.backoffDelayMs(attempt, retrySec?.toLong(), freeGateway)
+                            }
+                            lastError = AiGatewayException(
+                                code = if (freeGateway && res.code == 429) AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT else AiGatewayException.ErrorCode.NETWORK_OR_API,
+                                message = msg,
+                                harnessLimitInfo = harnessClass?.let {
+                                    HarnessRateLimitInfo(modelId, it.isQuotaExhausted, it.retryAfterSeconds, extractErrorMessage(raw))
+                                },
+                            )
                         } else {
-                            throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
+                            throw AiGatewayException(
+                                code = if (freeGateway && harnessClass != null) AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT else AiGatewayException.ErrorCode.NETWORK_OR_API,
+                                message = msg,
+                                harnessLimitInfo = harnessClass?.let {
+                                    HarnessRateLimitInfo(modelId, it.isQuotaExhausted, it.retryAfterSeconds, extractErrorMessage(raw))
+                                },
+                            )
                         }
                     } else {
                         val contentType = res.header("Content-Type").orEmpty()
@@ -560,27 +684,28 @@ class ViviAiGateway(
                         ) {
                             val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
                             val root = json.parseToJsonElement(raw).jsonObject
+                            SseStreamHelpers.extractMidStreamError(root)?.let { err ->
+                                throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, err)
+                            }
                             val choices = root["choices"]?.jsonArray ?: JsonArray(emptyList())
-                            val full = choices.firstOrNull()?.jsonObject
-                                ?.get("message")?.jsonObject
-                                ?.get("content")?.jsonPrimitive?.content
+                            val msgObj = choices.firstOrNull()?.jsonObject?.get("message")?.jsonObject
+                            val full = SseStreamHelpers.extractContentDelta(msgObj)
                                 .orEmpty()
                                 .ifBlank { error("Empty gateway response") }
-                            val usageObj = root["usage"] as? JsonObject
-                            val inTok = usageObj?.get("prompt_tokens")?.jsonPrimitive?.longOrNull
-                                ?: estimateTokens(userPrompt)
-                            val outTok = usageObj?.get("completion_tokens")?.jsonPrimitive?.longOrNull
-                                ?: estimateTokens(full)
-                            val cachedTok = (usageObj?.get("prompt_tokens_details") as? JsonObject)
-                                ?.get("cached_tokens")?.jsonPrimitive?.longOrNull ?: 0L
+                            val usage = SseStreamHelpers.extractUsage(root["usage"] as? JsonObject)
+                            val reasoningText = SseStreamHelpers.extractReasoningDelta(msgObj).orEmpty()
+                            if (reasoningText.isNotEmpty()) emitEvent(LlmStreamEvent.ReasoningDelta(reasoningText))
                             emitEvent(LlmStreamEvent.Delta(full))
                             emitEvent(
                                 LlmStreamEvent.Completed(
                                     fullText = full,
                                     modelUsed = modelId,
-                                    inputTokens = inTok,
-                                    outputTokens = outTok,
-                                    cachedTokens = cachedTok,
+                                    inputTokens = usage.inputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
+                                    outputTokens = usage.outputTokens.takeIf { it > 0L } ?: estimateTokens(full),
+                                    cachedTokens = usage.cachedTokens,
+                                    cacheWriteTokens = usage.cacheWriteTokens,
+                                    cacheReported = usage.cacheReported,
+                                    reasoningText = reasoningText,
                                 ),
                             )
                             return
@@ -590,27 +715,25 @@ class ViviAiGateway(
                             ?: throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, "Empty gateway stream")
                         val buffer = StringBuilder()
                         val reasoningBuffer = StringBuilder()
-                        var reportedInputTokens = 0L
-                        var reportedOutputTokens = 0L
-                        var reportedCachedTokens = 0L
+                        var usage = UsageExtractionResult()
+                        val firstTokenTimeoutMs = if (reasoningEffort != null) 240_000L else 90_000L
+
                         BufferedReader(bodyStream).use { reader ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
-                                val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
+                                val timeout = if (emittedAny) 90_000L else firstTokenTimeoutMs
+                                val line = SseStreamHelpers.readSseLineWithStallGuard(reader, timeout) ?: break
                                 val trimmed = line.trim()
                                 if (trimmed.isEmpty() || trimmed.startsWith(":")) continue
                                 if (!trimmed.startsWith("data:")) continue
                                 val data = trimmed.removePrefix("data:").trim()
                                 if (data == "[DONE]") break
-                                val obj = runCatching { json.parseToJsonElement(data) }.getOrNull() as? JsonObject
-                                    ?: continue
-                                val usageObj = obj["usage"] as? JsonObject
-                                if (usageObj != null) {
-                                    usageObj["prompt_tokens"]?.jsonPrimitive?.longOrNull?.let { reportedInputTokens = it }
-                                    usageObj["completion_tokens"]?.jsonPrimitive?.longOrNull?.let { reportedOutputTokens = it }
-                                    (usageObj["prompt_tokens_details"] as? JsonObject)
-                                        ?.get("cached_tokens")?.jsonPrimitive?.longOrNull
-                                        ?.let { reportedCachedTokens = it }
+                                val obj = runCatching { json.parseToJsonElement(data) }.getOrNull() as? JsonObject ?: continue
+                                SseStreamHelpers.extractMidStreamError(obj)?.let { err ->
+                                    throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, err)
+                                }
+                                (obj["usage"] as? JsonObject)?.let { usageObj ->
+                                    usage = SseStreamHelpers.extractUsage(usageObj)
                                 }
                                 val parsed = extractSseParts(obj)
                                 if (!parsed.reasoning.isNullOrEmpty()) {
@@ -633,9 +756,11 @@ class ViviAiGateway(
                             LlmStreamEvent.Completed(
                                 fullText = full,
                                 modelUsed = modelId,
-                                inputTokens = reportedInputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
-                                outputTokens = reportedOutputTokens.takeIf { it > 0L } ?: estimateTokens(full),
-                                cachedTokens = reportedCachedTokens,
+                                inputTokens = usage.inputTokens.takeIf { it > 0L } ?: estimateTokens(userPrompt),
+                                outputTokens = usage.outputTokens.takeIf { it > 0L } ?: estimateTokens(full),
+                                cachedTokens = usage.cachedTokens,
+                                cacheWriteTokens = usage.cacheWriteTokens,
+                                cacheReported = usage.cacheReported,
                                 reasoningText = reasoningBuffer.toString(),
                             ),
                         )
@@ -645,6 +770,9 @@ class ViviAiGateway(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AiGatewayException) {
+                if (e.code == AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT && e.harnessLimitInfo?.isQuotaExhausted == true) {
+                    throw e
+                }
                 if (emittedAny || attempt >= maxAttempts || !LlmRetryPolicy.isRetryableFailure(e, e.message)) {
                     throw e
                 }
@@ -673,14 +801,11 @@ class ViviAiGateway(
     private data class OpenAiSseParts(val content: String?, val reasoning: String?)
 
     private fun extractSseParts(obj: JsonObject): OpenAiSseParts {
-        val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-            ?: return OpenAiSseParts(null, null)
+        val choice = obj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: return OpenAiSseParts(null, null)
         val delta = choice["delta"] as? JsonObject
         val msg = choice["message"] as? JsonObject
-        val content = delta?.get("content")?.jsonPrimitive?.contentOrNull
-            ?: msg?.get("content")?.jsonPrimitive?.contentOrNull
-        val reasoning = delta?.get("reasoning_content")?.jsonPrimitive?.contentOrNull
-            ?: delta?.get("reasoning")?.jsonPrimitive?.contentOrNull
+        val content = SseStreamHelpers.extractContentDelta(delta) ?: SseStreamHelpers.extractContentDelta(msg)
+        val reasoning = SseStreamHelpers.extractReasoningDelta(delta) ?: SseStreamHelpers.extractReasoningDelta(msg)
         return OpenAiSseParts(content = content, reasoning = reasoning)
     }
 
@@ -706,18 +831,23 @@ class ViviAiGateway(
         return false
     }
 
-    private fun estimateTokens(text: String): Long = SmartContextBudget.estimateTokens(text)
-
-    private fun estimateContextTokens(
-        systemInstruction: String,
-        history: List<ChatMessage>,
+    private fun buildPromptWithDocuments(
         userPrompt: String,
-    ): Long {
-        val sys = if (systemInstruction.isNotBlank()) estimateTokens(systemInstruction) else 0L
-        val hist = history.filter { !it.isError && it.text.isNotBlank() }.sumOf { estimateTokens(it.text) + 3L }
-        val prompt = estimateTokens(userPrompt) + 3L
-        return (sys + hist + prompt).coerceAtLeast(1L)
+        attachments: List<PendingAttachment>,
+    ): String {
+        val docs = attachments.filter { !it.isImage && it.extractedText.isNotBlank() }
+        if (docs.isEmpty()) return userPrompt
+        return buildString {
+            docs.forEach { doc ->
+                append("<attached_document name=\"").append(doc.displayName.replace("\"", "'")).append("\">\n")
+                append(doc.extractedText.take(12_000))
+                append("\n</attached_document>\n\n")
+            }
+            append(userPrompt)
+        }
     }
+
+    private fun estimateTokens(text: String): Long = (text.length / 4L).coerceAtLeast(1L)
 
     private companion object {
         const val TAG = "ViviAiGateway"

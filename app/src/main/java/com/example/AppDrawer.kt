@@ -33,11 +33,15 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.CallSplit
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Psychology
@@ -46,16 +50,22 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,19 +103,38 @@ fun ViviAppDrawerContent(
     onOpenStats: () -> Unit,
     onOpenProviders: () -> Unit,
     onOpenSettings: () -> Unit,
+    onSearchSessions: (suspend (String) -> List<ChatSessionSummary>)? = null,
+    onTogglePinSession: (String) -> Unit = {},
+    onForkSession: (String) -> Unit = {},
+    onArchiveSession: (String) -> Unit = {},
+    onDeleteSession: (String) -> Unit = {},
 ) {
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
     var searchQuery by remember { mutableStateOf("") }
+    var ftsMatches by remember { mutableStateOf<List<ChatSessionSummary>?>(null) }
     var pinnedExpanded by remember { mutableStateOf(true) }
     var recentExpanded by remember { mutableStateOf(true) }
 
-    val visibleSessions = remember(sessions, searchQuery) {
+    LaunchedEffect(searchQuery, sessions, onSearchSessions) {
+        val q = searchQuery.trim()
+        if (q.isEmpty() || onSearchSessions == null) {
+            ftsMatches = null
+            return@LaunchedEffect
+        }
+        delay(180L)
+        ftsMatches = runCatching { onSearchSessions(q) }.getOrNull()
+    }
+
+    val visibleSessions = remember(sessions, searchQuery, ftsMatches) {
         val q = searchQuery.trim().lowercase()
-        sessions.filter { !it.isArchived }.filter { s ->
-            q.isEmpty() ||
-                s.title.lowercase().contains(q) ||
-                s.preview.lowercase().contains(q)
+        val fts = ftsMatches
+        when {
+            q.isEmpty() -> sessions.filter { !it.isArchived }
+            fts != null -> fts.filter { !it.isArchived }
+            else -> sessions.filter { !it.isArchived }.filter { s ->
+                s.title.lowercase().contains(q) || s.preview.lowercase().contains(q)
+            }
         }
     }
     val pinned = remember(visibleSessions) { visibleSessions.filter { it.isPinned } }
@@ -319,6 +348,10 @@ fun ViviAppDrawerContent(
                                 session = session,
                                 selected = session.id == activeSessionId,
                                 onClick = { onOpenSession(session.id) },
+                                onTogglePin = { onTogglePinSession(session.id) },
+                                onFork = { onForkSession(session.id) },
+                                onArchive = { onArchiveSession(session.id) },
+                                onDelete = { onDeleteSession(session.id) },
                             )
                         }
                     }
@@ -349,6 +382,10 @@ fun ViviAppDrawerContent(
                                 session = session,
                                 selected = session.id == activeSessionId,
                                 onClick = { onOpenSession(session.id) },
+                                onTogglePin = { onTogglePinSession(session.id) },
+                                onFork = { onForkSession(session.id) },
+                                onArchive = { onArchiveSession(session.id) },
+                                onDelete = { onDeleteSession(session.id) },
                             )
                         }
                     }
@@ -470,9 +507,14 @@ private fun DrawerSessionCard(
     session: ChatSessionSummary,
     selected: Boolean,
     onClick: () -> Unit,
+    onTogglePin: () -> Unit,
+    onFork: () -> Unit,
+    onArchive: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
+    var menuOpen by remember { mutableStateOf(false) }
     val timeText = remember(session.updatedAtMs) {
         formatShortTime(session.updatedAtMs)
     }
@@ -495,9 +537,9 @@ private fun DrawerSessionCard(
             .testTag("drawer_session_${session.id}"),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            modifier = Modifier.padding(start = 10.dp, end = 2.dp, top = 7.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Box(
                 modifier = Modifier
@@ -542,7 +584,7 @@ private fun DrawerSessionCard(
                         imageVector = Icons.Filled.PushPin,
                         contentDescription = null,
                         tint = scheme.primary,
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(12.dp),
                     )
                 }
                 Text(
@@ -550,6 +592,75 @@ private fun DrawerSessionCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )
+            }
+            Box {
+                IconButton(
+                    onClick = { menuOpen = true },
+                    modifier = Modifier.testTag("drawer_session_menu_${session.id}"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreVert,
+                        contentDescription = stringResource(R.string.drawer_more_actions),
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                DropdownMenu(
+                    expanded = menuOpen,
+                    onDismissRequest = { menuOpen = false },
+                ) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    if (session.isPinned) R.string.chat_unpin_conversation
+                                    else R.string.chat_pin_conversation,
+                                ),
+                            )
+                        },
+                        leadingIcon = { Icon(Icons.Outlined.PushPin, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onTogglePin()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.drawer_action_fork)) },
+                        leadingIcon = { Icon(Icons.Outlined.CallSplit, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onFork()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.chat_archive_conversation)) },
+                        leadingIcon = { Icon(Icons.Outlined.Archive, contentDescription = null) },
+                        onClick = {
+                            menuOpen = false
+                            onArchive()
+                        },
+                    )
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = stringResource(R.string.msg_delete_saved),
+                                color = scheme.error,
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = null,
+                                tint = scheme.error,
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            onDelete()
+                        },
+                    )
+                }
             }
         }
     }

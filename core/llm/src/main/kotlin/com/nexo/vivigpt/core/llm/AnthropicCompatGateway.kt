@@ -1,8 +1,13 @@
 package com.nexo.vivigpt.core.llm
 
 import android.util.Log
+import com.nexo.vivigpt.core.common.CompatHistory
+import com.nexo.vivigpt.core.common.ContextHygiene
+import com.nexo.vivigpt.core.common.RetryAfterParser
+import com.nexo.vivigpt.core.common.ThinkingSpecs
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.MessageRole
+import com.nexo.vivigpt.core.model.PendingAttachment
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -33,8 +38,9 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.BufferedReader
 
 /**
- * Anthropic-compatible /v1/messages SSE client with prompt caching breakpoints
- * (system prompt + rolling conversation breakpoints) and thinking_delta streaming.
+ * Anthropic-compatible /v1/messages SSE client with prompt caching breakpoints,
+ * ThinkingSpecs clamping (including XHIGH/MAX), CRLF-safe SSE reading, pooled key rotation,
+ * and cache_write / cache_read accounting.
  */
 internal class AnthropicCompatGateway(
     private val okHttp: OkHttpClient,
@@ -48,6 +54,7 @@ internal class AnthropicCompatGateway(
         userPrompt: String,
         systemInstruction: String,
         thinkingLevel: ThinkingLevelOption,
+        imageAttachments: List<PendingAttachment> = emptyList(),
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -57,27 +64,31 @@ internal class AnthropicCompatGateway(
             else -> "$cleanBase/v1/messages"
         }
 
+        val keys = SseStreamHelpers.parsePooledKeys(apiKey)
         val payload = buildRequestBody(
             modelId = modelId,
             history = history,
             userPrompt = userPrompt,
             systemInstruction = systemInstruction,
             thinkingLevel = thinkingLevel,
+            imageAttachments = imageAttachments,
         )
+        val payloadString = payload.toString()
 
-        val request = Request.Builder()
-            .url(url)
-            .header("x-api-key", apiKey.trim())
-            .header("anthropic-version", ANTHROPIC_VERSION)
-            .header("Accept", "text/event-stream")
-            .post(payload.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-            .build()
-
-        val maxAttempts = 1 + LlmRetryPolicy.MAX_STANDARD_RETRIES
+        val maxAttempts = maxOf(1 + LlmRetryPolicy.MAX_STANDARD_RETRIES, keys.size)
         var lastError: AiGatewayException? = null
 
         for (attempt in 1..maxAttempts) {
             currentCoroutineContext().ensureActive()
+            val activeKey = if (keys.isEmpty()) apiKey.trim() else keys[(attempt - 1) % keys.size]
+            val request = Request.Builder()
+                .url(url)
+                .header("x-api-key", activeKey)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header("Accept", "text/event-stream")
+                .post(payloadString.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+
             var retryDelayMs: Long? = null
             var emittedAny = false
 
@@ -87,9 +98,10 @@ internal class AnthropicCompatGateway(
                     if (!res.isSuccessful) {
                         val raw = withContext(Dispatchers.IO) { res.body?.string().orEmpty() }
                         val msg = "Anthropic HTTP ${res.code}: ${extractErrorMessage(raw)}"
-                        val retryAfter = res.header("Retry-After")?.toLongOrNull()
-                        if (attempt < maxAttempts && LlmRetryPolicy.isRetryableFailure(null, msg, res.code)) {
-                            retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retryAfter, freeGateway = false)
+                        val retrySec = RetryAfterParser.parseRetryAfterSeconds(res.header("Retry-After"), raw)
+                        val isQuotaOrRate = res.code == 429 || (res.code == 401 && keys.size > 1)
+                        if (attempt < maxAttempts && (isQuotaOrRate || LlmRetryPolicy.isRetryableFailure(null, msg, res.code))) {
+                            retryDelayMs = LlmRetryPolicy.backoffDelayMs(attempt, retrySec?.toLong(), freeGateway = false)
                         } else {
                             throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, msg)
                         }
@@ -106,11 +118,15 @@ internal class AnthropicCompatGateway(
                         var outputTokens = 0L
                         var cachedTokens = 0L
                         var cacheCreationTokens = 0L
+                        var cacheReported = false
+                        val hasThinking = ThinkingSpecs.anthropicBudgetTokens(modelId, thinkingLevel) != null
+                        val firstTokenStallMs = if (hasThinking) 240_000L else 90_000L
 
                         BufferedReader(bodyStream).use { reader ->
                             while (true) {
                                 currentCoroutineContext().ensureActive()
-                                val line = withContext(Dispatchers.IO) { reader.readLine() } ?: break
+                                val timeout = if (emittedAny) 90_000L else firstTokenStallMs
+                                val line = SseStreamHelpers.readSseLineWithStallGuard(reader, timeout) ?: break
                                 val trimmed = line.trim()
                                 if (trimmed.isEmpty() || trimmed.startsWith(":") || trimmed.startsWith("event:")) {
                                     continue
@@ -121,6 +137,9 @@ internal class AnthropicCompatGateway(
 
                                 val event = runCatching { json.parseToJsonElement(data) }.getOrNull() as? JsonObject
                                     ?: continue
+                                SseStreamHelpers.extractMidStreamError(event)?.let { errMsg ->
+                                    throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, errMsg)
+                                }
                                 val type = event["type"]?.jsonPrimitive?.contentOrNull ?: continue
 
                                 when (type) {
@@ -129,6 +148,9 @@ internal class AnthropicCompatGateway(
                                         if (usage != null) {
                                             usage["input_tokens"]?.jsonPrimitive?.longOrNull?.let { uncachedInput = it }
                                             usage["output_tokens"]?.jsonPrimitive?.longOrNull?.let { outputTokens = it }
+                                            if (usage.containsKey("cache_read_input_tokens") || usage.containsKey("cache_creation_input_tokens")) {
+                                                cacheReported = true
+                                            }
                                             usage["cache_read_input_tokens"]?.jsonPrimitive?.longOrNull?.let {
                                                 cachedTokens = it
                                             }
@@ -166,6 +188,9 @@ internal class AnthropicCompatGateway(
                                         if (usage != null) {
                                             usage["input_tokens"]?.jsonPrimitive?.longOrNull?.let { uncachedInput = it }
                                             usage["output_tokens"]?.jsonPrimitive?.longOrNull?.let { outputTokens = it }
+                                            if (usage.containsKey("cache_read_input_tokens") || usage.containsKey("cache_creation_input_tokens")) {
+                                                cacheReported = true
+                                            }
                                             usage["cache_read_input_tokens"]?.jsonPrimitive?.longOrNull?.let {
                                                 cachedTokens = it
                                             }
@@ -173,13 +198,6 @@ internal class AnthropicCompatGateway(
                                                 cacheCreationTokens = it
                                             }
                                         }
-                                    }
-
-                                    "error" -> {
-                                        val errMsg = (event["error"] as? JsonObject)
-                                            ?.get("message")?.jsonPrimitive?.contentOrNull
-                                            ?: "Anthropic stream error"
-                                        throw AiGatewayException(AiGatewayException.ErrorCode.NETWORK_OR_API, errMsg)
                                     }
                                 }
                             }
@@ -202,6 +220,8 @@ internal class AnthropicCompatGateway(
                                 inputTokens = totalInput,
                                 outputTokens = totalOutput,
                                 cachedTokens = cachedTokens,
+                                cacheWriteTokens = cacheCreationTokens,
+                                cacheReported = cacheReported,
                                 reasoningText = thinkingBuffer.toString(),
                             ),
                         )
@@ -242,19 +262,15 @@ internal class AnthropicCompatGateway(
         userPrompt: String,
         systemInstruction: String,
         thinkingLevel: ThinkingLevelOption,
+        imageAttachments: List<PendingAttachment> = emptyList(),
     ): JsonObject {
-        val serialized = serializeMessages(history, userPrompt)
+        val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
+        val serialized = serializeMessages(cleanHistory, userPrompt, imageAttachments)
         val markedMessages = applyCacheBreakpoints(serialized)
-        val budget = when (thinkingLevel) {
-            ThinkingLevelOption.OFF -> 0
-            ThinkingLevelOption.MINIMAL -> 1024
-            ThinkingLevelOption.LOW -> 2048
-            ThinkingLevelOption.MEDIUM -> 6144
-            ThinkingLevelOption.HIGH -> 12288
-        }
+        val budget = ThinkingSpecs.anthropicBudgetTokens(modelId, thinkingLevel) ?: 0
         return buildJsonObject {
             put("model", modelId)
-            put("max_tokens", if (budget > 0) (budget + 4096).coerceAtMost(16384) else 4096)
+            put("max_tokens", if (budget > 0) (budget + 4096).coerceAtMost(36_000) else 4096)
             put("stream", true)
             if (budget > 0) {
                 putJsonObject("thinking") {
@@ -334,6 +350,7 @@ internal class AnthropicCompatGateway(
     private fun serializeMessages(
         history: List<ChatMessage>,
         userPrompt: String,
+        imageAttachments: List<PendingAttachment>,
     ): List<JsonObject> {
         val raw = mutableListOf<Pair<String, String>>()
         history.filter { !it.isError && it.text.isNotBlank() }.takeLast(18).forEach { msg ->
@@ -345,16 +362,40 @@ internal class AnthropicCompatGateway(
                 raw += role to msg.text
             }
         }
-        if (raw.isNotEmpty() && raw.last().first == "user") {
+        val baseMessages = if (raw.isNotEmpty() && raw.last().first == "user") {
             val prev = raw.removeAt(raw.lastIndex)
-            raw += "user" to "${prev.second}\n\n$userPrompt"
+            raw + ("user" to "${prev.second}\n\n$userPrompt")
         } else {
-            raw += "user" to userPrompt
+            raw + ("user" to userPrompt)
         }
-        return raw.map { (role, text) ->
+        return baseMessages.mapIndexed { index, (role, text) ->
+            val isLastUser = index == baseMessages.lastIndex && role == "user"
             buildJsonObject {
                 put("role", role)
-                put("content", text)
+                if (isLastUser && imageAttachments.isNotEmpty()) {
+                    putJsonArray("content") {
+                        imageAttachments.forEach { img ->
+                            add(
+                                buildJsonObject {
+                                    put("type", "image")
+                                    putJsonObject("source") {
+                                        put("type", "base64")
+                                        put("media_type", img.mimeType.ifBlank { "image/jpeg" })
+                                        put("data", img.base64Data)
+                                    }
+                                },
+                            )
+                        }
+                        add(
+                            buildJsonObject {
+                                put("type", "text")
+                                put("text", text)
+                            },
+                        )
+                    }
+                } else {
+                    put("content", text)
+                }
             }
         }
     }
@@ -367,9 +408,10 @@ internal class AnthropicCompatGateway(
                 cleanBase.endsWith("/v1") -> "$cleanBase/models"
                 else -> "$cleanBase/v1/models"
             }
+            val key = SseStreamHelpers.parsePooledKeys(apiKey).firstOrNull() ?: apiKey.trim()
             val request = Request.Builder()
                 .url(url)
-                .header("x-api-key", apiKey.trim())
+                .header("x-api-key", key)
                 .header("anthropic-version", ANTHROPIC_VERSION)
                 .get()
                 .build()
