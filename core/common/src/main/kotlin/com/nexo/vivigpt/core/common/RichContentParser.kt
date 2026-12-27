@@ -16,64 +16,13 @@ sealed interface RichSegment {
     data class UiBlock(val nodes: List<RichNode>) : RichSegment
 }
 
-sealed interface RichNode {
-    data class Callout(
-        val title: String,
-        val body: String,
-        val tone: String,
-    ) : RichNode
-
-    data class Metrics(
-        val title: String,
-        val items: List<MetricItem>,
-    ) : RichNode
-
-    data class Chart(
-        val title: String,
-        val kind: String,
-        val unit: String,
-        val caption: String,
-        val series: List<ChartSeries>,
-    ) : RichNode
-
-    data class Steps(
-        val title: String,
-        val items: List<StepEntry>,
-    ) : RichNode
-
-    data class Details(
-        val title: String,
-        val body: String,
-        val open: Boolean,
-    ) : RichNode
-
-    data class Choices(
-        val title: String,
-        val options: List<ChoiceOption>,
-    ) : RichNode
-
-    data class Table(
-        val title: String,
-        val columns: List<String>,
-        val rows: List<List<String>>,
-    ) : RichNode
-
-    data object Divider : RichNode
-}
-
-data class MetricItem(val label: String, val value: String, val delta: String = "")
-data class ChartPoint(val label: String, val value: Double)
-data class ChartSeries(val name: String, val points: List<ChartPoint>)
-data class StepEntry(val title: String, val detail: String = "", val done: Boolean = false)
-data class ChoiceOption(val label: String, val prompt: String)
-
 private val FOLLOW_UP_MARKER_REGEX = Regex(
     """(?i)^\s*(?:#{1,6}\s+|>\s+)?[*_`]*::follow-?ups?[*_`:]*\s*$""",
 )
 private val FOLLOW_UP_PARTIAL_PREFIX_REGEX = Regex("""(?i)^\s*::f(?:o(?:l(?:l(?:o(?:w(?:-?(?:u(?:p(?:s)?)?)?)?)?)?)?)?)?\s*$""")
 private val FOLLOW_UP_BULLET_REGEX = Regex("""^(?:[-•–—]|\*(?!\*)|\d+[.)])\s+(.+)$""")
 private val ORPHAN_DIVIDER_REGEX = Regex("""^\s*(?:---+|===+|\*\*\*+)\s*$""")
-private val UI_FENCE_OPEN_REGEX = Regex("""^\s*```(?:vivigpt-ui|harness-ui)\s*$""", RegexOption.IGNORE_CASE)
+private val UI_FENCE_OPEN_REGEX = Regex("""^\s*```(?:vivigpt-ui|harness-ui)(?:\s+json)?\s*$""", RegexOption.IGNORE_CASE)
 private val BARE_MD_MARKER = Regex("""(#{1,6}|[-*+_]{1,2}|\d{1,3}[.)]|>|`{1,2}|~{1,2}|:{1,2}|\$)""")
 
 fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {
@@ -91,17 +40,11 @@ fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {
                 is RichSegment.Markdown -> append(seg.text.trim())
                 is RichSegment.UiBlock -> {
                     seg.nodes.forEach { node ->
-                        when (node) {
-                            is RichNode.Callout -> append(listOf(node.title, node.body).filter { it.isNotBlank() }.joinToString(": "))
-                            is RichNode.Metrics -> append(node.items.joinToString(" | ") { "${it.label}: ${it.value}" })
-                            is RichNode.Chart -> append(node.title)
-                            is RichNode.Steps -> append(node.items.joinToString("\n") { "- ${it.title}" })
-                            is RichNode.Details -> append(listOf(node.title, node.body).filter { it.isNotBlank() }.joinToString("\n"))
-                            is RichNode.Choices -> append(node.title)
-                            is RichNode.Table -> append(node.title)
-                            RichNode.Divider -> Unit
+                        val summary = summarizeRichNode(node)
+                        if (summary.isNotBlank()) {
+                            append(summary)
+                            append('\n')
                         }
-                        append('\n')
                     }
                 }
             }
@@ -297,126 +240,7 @@ private fun insertBeforeTrailingSpace(text: String, marker: String): String {
 
 // --- Zero-dependency strict JSON reader for structured UI blocks ---
 
-private fun decodeUiBlockNodes(jsonText: String): List<RichNode> {
-    val parsed = runCatching { MiniJsonReader(jsonText).parseValue() }.getOrNull() ?: return emptyList()
-    val rawNodes = when (parsed) {
-        is Map<*, *> -> {
-            val items = parsed["items"] as? List<*>
-            val nodes = parsed["nodes"] as? List<*>
-            items ?: nodes ?: listOf(parsed)
-        }
-        is List<*> -> parsed
-        else -> emptyList()
-    }
-    return rawNodes.mapNotNull { mapToRichNode(it as? Map<*, *> ?: return@mapNotNull null) }.take(8)
-}
-
-private fun mapToRichNode(map: Map<*, *>): RichNode? {
-    val type = map.str("type").lowercase()
-    return when (type) {
-        "callout", "note", "alert" -> {
-            val body = map.str("body").ifBlank { map.str("text") }
-            val title = map.str("title")
-            if (body.isBlank() && title.isBlank()) null
-            else RichNode.Callout(title = title, body = body, tone = map.str("tone").ifBlank { "info" })
-        }
-        "metrics", "stats", "kpi" -> {
-            val list = (map["items"] as? List<*>).orEmpty().mapNotNull { raw ->
-                val item = raw as? Map<*, *> ?: return@mapNotNull null
-                val label = item.str("label")
-                val value = item.str("value")
-                if (label.isBlank() || value.isBlank()) null
-                else MetricItem(label = label, value = value, delta = item.str("delta"))
-            }.take(6)
-            if (list.isEmpty()) null else RichNode.Metrics(title = map.str("title"), items = list)
-        }
-        "chart", "graph" -> decodeChartNode(map)
-        "steps", "checklist" -> {
-            val list = (map["items"] as? List<*>).orEmpty().mapNotNull { raw ->
-                when (raw) {
-                    is String -> raw.takeIf { it.isNotBlank() }?.let { StepEntry(title = it) }
-                    is Map<*, *> -> {
-                        val title = raw.str("title").ifBlank { raw.str("label") }
-                        if (title.isBlank()) null
-                        else StepEntry(
-                            title = title,
-                            detail = raw.str("detail").ifBlank { raw.str("body") },
-                            done = raw["done"] as? Boolean ?: false,
-                        )
-                    }
-                    else -> null
-                }
-            }.take(10)
-            if (list.isEmpty()) null else RichNode.Steps(title = map.str("title"), items = list)
-        }
-        "details", "accordion" -> {
-            val title = map.str("title")
-            val body = map.str("body").ifBlank { map.str("text") }
-            if (title.isBlank() || body.isBlank()) null
-            else RichNode.Details(title = title, body = body, open = map["open"] as? Boolean ?: false)
-        }
-        "choices", "options" -> {
-            val list = (map["options"] as? List<*> ?: map["items"] as? List<*>).orEmpty().mapNotNull { raw ->
-                when (raw) {
-                    is String -> raw.takeIf { it.isNotBlank() }?.let { ChoiceOption(it, it) }
-                    is Map<*, *> -> {
-                        val label = raw.str("label").ifBlank { raw.str("title") }
-                        if (label.isBlank()) null
-                        else ChoiceOption(label = label, prompt = raw.str("prompt").ifBlank { label })
-                    }
-                    else -> null
-                }
-            }.take(6)
-            if (list.isEmpty()) null else RichNode.Choices(title = map.str("title"), options = list)
-        }
-        "table" -> {
-            val cols = (map["columns"] as? List<*>).orEmpty().map { it?.toString().orEmpty() }.take(8)
-            val rows = (map["rows"] as? List<*>).orEmpty().mapNotNull { row ->
-                (row as? List<*>)?.map { it?.toString().orEmpty() }
-            }.take(24)
-            if (cols.isEmpty() || rows.isEmpty()) null
-            else RichNode.Table(title = map.str("title"), columns = cols, rows = rows)
-        }
-        "divider" -> RichNode.Divider
-        else -> null
-    }
-}
-
-private fun decodeChartNode(map: Map<*, *>): RichNode.Chart? {
-    val title = map.str("title")
-    val kind = if (map.str("kind").equals("line", ignoreCase = true)) "line" else "bar"
-    val unit = map.str("unit")
-    val caption = map.str("caption")
-
-    val explicitSeries = (map["series"] as? List<*>).orEmpty().mapNotNull { raw ->
-        val obj = raw as? Map<*, *> ?: return@mapNotNull null
-        val points = decodeChartPoints(obj["points"])
-        if (points.size < 2) null else ChartSeries(name = obj.str("name").ifBlank { title }, points = points)
-    }.take(4)
-
-    val series = if (explicitSeries.isNotEmpty()) {
-        explicitSeries
-    } else {
-        val points = decodeChartPoints(map["points"])
-        if (points.size < 2) return null
-        listOf(ChartSeries(name = title.ifBlank { "Series" }, points = points))
-    }
-
-    return RichNode.Chart(title = title, kind = kind, unit = unit, caption = caption, series = series)
-}
-
-private fun decodeChartPoints(raw: Any?): List<ChartPoint> =
-    (raw as? List<*>).orEmpty().mapNotNull { entry ->
-        val map = entry as? Map<*, *> ?: return@mapNotNull null
-        val label = map.str("label").ifBlank { map.str("x") }
-        val num = (map["value"] ?: map["y"]) as? Number ?: return@mapNotNull null
-        if (label.isBlank() || !num.toDouble().isFinite()) null
-        else ChartPoint(label = label, value = num.toDouble())
-    }.take(24)
-
-private fun Map<*, *>.str(key: String): String = this[key]?.toString()?.trim().orEmpty()
-
-private class MiniJsonReader(private val input: String) {
+internal class MiniJsonReader(private val input: String) {
     private var pos = 0
 
     fun parseValue(): Any? {

@@ -1,7 +1,5 @@
 package com.nexo.vivigpt.feature.settings.impl
 
-import android.app.Activity
-import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +27,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
@@ -42,6 +41,8 @@ import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,7 +60,6 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -72,7 +72,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -102,16 +104,11 @@ fun ProvidersScreen(
     val context = LocalContext.current
 
     var byokExpanded by remember { mutableStateOf(true) }
+    var byokKeyVisible by remember { mutableStateOf(false) }
     var keyDraft by remember(settings.geminiByokKey) { mutableStateOf(settings.geminiByokKey) }
     var customDialogOpen by remember { mutableStateOf(false) }
-
-    DisposableEffect(context) {
-        val window = (context as? Activity)?.window
-        window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-    }
+    var fallbackPendingRemoveIdx by remember { mutableStateOf<Int?>(null) }
+    var confirmClearFallbacks by remember { mutableStateOf(false) }
 
     ViviAmbientBackground {
         Scaffold(
@@ -142,43 +139,45 @@ fun ProvidersScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     // 1. Gemini Free (Firebase AI Logic)
-                    item {
-                        ViviGlassCard(shape = RoundedCornerShape(24.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Box(
+                    if (state.firebaseBuildEnabled) {
+                        item {
+                            ViviGlassCard(shape = RoundedCornerShape(24.dp)) {
+                                Row(
                                     modifier = Modifier
-                                        .size(42.dp)
-                                        .background(ViviCyan.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
-                                    contentAlignment = Alignment.Center,
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ViviCyan)
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = stringResource(R.string.providers_gemini_free_title),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
+                                    Box(
+                                        modifier = Modifier
+                                            .size(42.dp)
+                                            .background(ViviCyan.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = ViviCyan)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = stringResource(R.string.providers_gemini_free_title),
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.providers_gemini_free_desc),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = state.firebaseBuildEnabled && settings.firebaseFreeEnabled,
+                                        enabled = state.firebaseBuildEnabled,
+                                        onCheckedChange = {
+                                            viewModel.onEvent(SettingsUiEvent.SetFirebaseFreeEnabled(it))
+                                        },
+                                        modifier = Modifier.testTag("provider_firebase_switch"),
                                     )
-                                    Text(
-                                        text = stringResource(R.string.providers_gemini_free_desc),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = scheme.onSurfaceVariant,
-                                    )
                                 }
-                                Switch(
-                                    checked = state.firebaseBuildEnabled && settings.firebaseFreeEnabled,
-                                    enabled = state.firebaseBuildEnabled,
-                                    onCheckedChange = {
-                                        viewModel.onEvent(SettingsUiEvent.SetFirebaseFreeEnabled(it))
-                                    },
-                                    modifier = Modifier.testTag("provider_firebase_switch"),
-                                )
                             }
                         }
                     }
@@ -212,7 +211,11 @@ fun ProvidersScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = stringResource(R.string.providers_gemini_byok_title),
+                                            text = if (state.firebaseBuildEnabled) {
+                                                stringResource(R.string.providers_gemini_byok_title)
+                                            } else {
+                                                stringResource(R.string.providers_gemini_byok_title).substringAfter(". ")
+                                            },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -246,7 +249,24 @@ fun ProvidersScreen(
                                             onValueChange = { keyDraft = it },
                                             placeholder = { Text(stringResource(R.string.providers_api_key_hint)) },
                                             leadingIcon = { Icon(Icons.Outlined.Key, contentDescription = null) },
-                                            visualTransformation = PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = { byokKeyVisible = !byokKeyVisible },
+                                                    modifier = Modifier.testTag("toggle_byok_key_visibility"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (byokKeyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                        contentDescription = stringResource(
+                                                            if (byokKeyVisible) R.string.providers_hide_api_key else R.string.providers_show_api_key,
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                            visualTransformation = if (byokKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(
+                                                autoCorrectEnabled = false,
+                                                keyboardType = KeyboardType.Password,
+                                            ),
                                             singleLine = true,
                                             shape = RoundedCornerShape(18.dp),
                                             modifier = Modifier
@@ -376,7 +396,11 @@ fun ProvidersScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = stringResource(R.string.providers_kilo_title),
+                                            text = if (state.firebaseBuildEnabled) {
+                                                stringResource(R.string.providers_kilo_title)
+                                            } else {
+                                                stringResource(R.string.providers_kilo_title).substringAfter(". ")
+                                            },
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                         )
@@ -567,8 +591,13 @@ fun ProvidersScreen(
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                             )
-                                            IconButton(onClick = { viewModel.onEvent(SettingsUiEvent.RemoveFallbackTarget(idx)) }) {
-                                                Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = scheme.error, modifier = Modifier.size(18.dp))
+                                            IconButton(onClick = { fallbackPendingRemoveIdx = idx }) {
+                                                Icon(
+                                                    Icons.Outlined.DeleteOutline,
+                                                    contentDescription = stringResource(R.string.providers_fallback_remove_title),
+                                                    tint = scheme.error,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
                                             }
                                         }
                                     }
@@ -604,7 +633,7 @@ fun ProvidersScreen(
                                     }
                                     if (state.fallbackPolicy.targets.isNotEmpty()) {
                                         TextButton(
-                                            onClick = { viewModel.onEvent(SettingsUiEvent.ClearFallbackTargets) },
+                                            onClick = { confirmClearFallbacks = true },
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         ) {
                                             Text(stringResource(R.string.providers_fallback_clear))
@@ -646,6 +675,81 @@ fun ProvidersScreen(
             },
         )
     }
+
+    val removeIdx = fallbackPendingRemoveIdx
+    if (removeIdx != null) {
+        val target = state.fallbackPolicy.targets.getOrNull(removeIdx)
+        if (target != null) {
+            AlertDialog(
+                onDismissRequest = { fallbackPendingRemoveIdx = null },
+                title = { Text(stringResource(R.string.providers_fallback_remove_title)) },
+                text = {
+                    Text(
+                        text = stringResource(
+                            R.string.providers_fallback_remove_msg,
+                            target.label.ifBlank { target.modelId },
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            viewModel.onEvent(SettingsUiEvent.RemoveFallbackTarget(removeIdx))
+                            fallbackPendingRemoveIdx = null
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = scheme.error,
+                            contentColor = scheme.onError,
+                        ),
+                        modifier = Modifier.testTag("confirm_remove_fallback_button"),
+                    ) {
+                        Text(stringResource(R.string.chat_delete_confirm_btn))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { fallbackPendingRemoveIdx = null }) {
+                        Text(stringResource(R.string.providers_custom_cancel))
+                    }
+                },
+            )
+        } else {
+            fallbackPendingRemoveIdx = null
+        }
+    }
+
+    if (confirmClearFallbacks) {
+        AlertDialog(
+            onDismissRequest = { confirmClearFallbacks = false },
+            title = { Text(stringResource(R.string.providers_fallback_clear_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.providers_fallback_clear_msg),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.onEvent(SettingsUiEvent.ClearFallbackTargets)
+                        confirmClearFallbacks = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_fallbacks_button"),
+                ) {
+                    Text(stringResource(R.string.providers_clear_confirm_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearFallbacks = false }) {
+                    Text(stringResource(R.string.providers_custom_cancel))
+                }
+            },
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -661,6 +765,7 @@ private fun AddCustomEndpointDialog(
     var name by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("https://api.openai.com/v1") }
     var apiKey by remember { mutableStateOf("") }
+    var apiKeyVisible by remember { mutableStateOf(false) }
     var modelId by remember { mutableStateOf("gpt-4.1-mini") }
     var isAnthropic by remember { mutableStateOf(false) }
 
@@ -685,7 +790,24 @@ private fun AddCustomEndpointDialog(
                     value = apiKey,
                     onValueChange = { apiKey = it },
                     label = { Text(stringResource(R.string.providers_your_api_key)) },
-                    visualTransformation = PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(
+                            onClick = { apiKeyVisible = !apiKeyVisible },
+                            modifier = Modifier.testTag("toggle_custom_api_key_visibility"),
+                        ) {
+                            Icon(
+                                imageVector = if (apiKeyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                contentDescription = stringResource(
+                                    if (apiKeyVisible) R.string.providers_hide_api_key else R.string.providers_show_api_key,
+                                ),
+                            )
+                        }
+                    },
+                    visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(
+                        autoCorrectEnabled = false,
+                        keyboardType = KeyboardType.Password,
+                    ),
                     singleLine = true,
                 )
                 Row(
@@ -693,7 +815,7 @@ private fun AddCustomEndpointDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("Anthropic API (/v1/messages)", style = MaterialTheme.typography.bodyMedium)
+                    Text(stringResource(R.string.providers_anthropic_api_toggle), style = MaterialTheme.typography.bodyMedium)
                     Switch(checked = isAnthropic, onCheckedChange = {
                         isAnthropic = it
                         if (it && url == "https://api.openai.com/v1") {

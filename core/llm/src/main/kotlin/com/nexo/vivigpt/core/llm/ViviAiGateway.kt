@@ -10,6 +10,7 @@ import com.google.firebase.ai.type.Content
 import com.google.firebase.ai.type.QuotaExceededException
 import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.TextPart
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -393,15 +394,35 @@ class ViviAiGateway(
             val chat = model.startChat(history = firebaseHistory)
             val stream = if (bitmaps.isNotEmpty()) chat.sendMessageStream(outgoingContent) else chat.sendMessageStream(userPrompt)
             stream.collect { chunk ->
-                val thoughtDelta = chunk.thoughtSummary
-                if (!thoughtDelta.isNullOrEmpty()) {
-                    thoughtBuffer.append(thoughtDelta)
-                    emitEvent(LlmStreamEvent.ReasoningDelta(thoughtDelta))
+                val parts = chunk.candidates.firstOrNull()?.content?.parts.orEmpty()
+                var sawThoughtPart = false
+                var sawTextPart = false
+                for (part in parts) {
+                    if (part is TextPart && part.text.isNotEmpty()) {
+                        if (part.isThought) {
+                            sawThoughtPart = true
+                            thoughtBuffer.append(part.text)
+                            emitEvent(LlmStreamEvent.ReasoningDelta(part.text))
+                        } else {
+                            sawTextPart = true
+                            buffer.append(part.text)
+                            emitEvent(LlmStreamEvent.Delta(part.text))
+                        }
+                    }
                 }
-                val delta = chunk.text
-                if (!delta.isNullOrEmpty()) {
-                    buffer.append(delta)
-                    emitEvent(LlmStreamEvent.Delta(delta))
+                if (!sawThoughtPart) {
+                    val thoughtDelta = chunk.thoughtSummary
+                    if (!thoughtDelta.isNullOrEmpty()) {
+                        thoughtBuffer.append(thoughtDelta)
+                        emitEvent(LlmStreamEvent.ReasoningDelta(thoughtDelta))
+                    }
+                }
+                if (!sawTextPart) {
+                    val delta = chunk.text
+                    if (!delta.isNullOrEmpty()) {
+                        buffer.append(delta)
+                        emitEvent(LlmStreamEvent.Delta(delta))
+                    }
                 }
                 chunk.usageMetadata?.let { usage ->
                     if (usage.promptTokenCount > 0) inputTokens = usage.promptTokenCount.toLong()

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -59,6 +60,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -115,11 +117,12 @@ fun ViviAppDrawerContent(
     var ftsMatches by remember { mutableStateOf<List<ChatSessionSummary>?>(null) }
     var pinnedExpanded by remember { mutableStateOf(true) }
     var recentExpanded by remember { mutableStateOf(true) }
+    var sessionPendingDelete by remember { mutableStateOf<ChatSessionSummary?>(null) }
 
-    LaunchedEffect(searchQuery, sessions, onSearchSessions) {
+    LaunchedEffect(searchQuery, onSearchSessions) {
+        ftsMatches = null
         val q = searchQuery.trim()
         if (q.isEmpty() || onSearchSessions == null) {
-            ftsMatches = null
             return@LaunchedEffect
         }
         delay(180L)
@@ -210,7 +213,10 @@ fun ViviAppDrawerContent(
                     )
                     BasicTextField(
                         value = searchQuery,
-                        onValueChange = { searchQuery = it },
+                        onValueChange = {
+                            searchQuery = it
+                            ftsMatches = null
+                        },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = scheme.onSurface),
                         cursorBrush = SolidColor(scheme.primary),
@@ -237,7 +243,10 @@ fun ViviAppDrawerContent(
                             tint = scheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(18.dp)
-                                .clickable { searchQuery = "" },
+                                .clickable {
+                                    searchQuery = ""
+                                    ftsMatches = null
+                                },
                         )
                     }
                 }
@@ -351,7 +360,7 @@ fun ViviAppDrawerContent(
                                 onTogglePin = { onTogglePinSession(session.id) },
                                 onFork = { onForkSession(session.id) },
                                 onArchive = { onArchiveSession(session.id) },
-                                onDelete = { onDeleteSession(session.id) },
+                                onDelete = { sessionPendingDelete = session },
                             )
                         }
                     }
@@ -385,7 +394,7 @@ fun ViviAppDrawerContent(
                                 onTogglePin = { onTogglePinSession(session.id) },
                                 onFork = { onForkSession(session.id) },
                                 onArchive = { onArchiveSession(session.id) },
-                                onDelete = { onDeleteSession(session.id) },
+                                onDelete = { sessionPendingDelete = session },
                             )
                         }
                     }
@@ -415,6 +424,40 @@ fun ViviAppDrawerContent(
                 )
             }
         }
+    }
+
+    val pendingSession = sessionPendingDelete
+    if (pendingSession != null) {
+        AlertDialog(
+            onDismissRequest = { sessionPendingDelete = null },
+            title = { Text(stringResource(R.string.nav_delete_chat_confirm_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.nav_delete_chat_confirm_msg, pendingSession.title),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteSession(pendingSession.id)
+                        sessionPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_session_button"),
+                ) {
+                    Text(stringResource(R.string.chat_delete_confirm_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { sessionPendingDelete = null }) {
+                    Text(stringResource(R.string.providers_custom_cancel))
+                }
+            },
+        )
     }
 }
 

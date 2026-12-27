@@ -33,6 +33,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -308,6 +309,52 @@ fun StatsScreen(
                                     value = formatCompactCount(totalCacheWrite),
                                     modifier = Modifier.weight(1f),
                                 )
+                            }
+                        }
+                    }
+
+                    if (metrics.isNotEmpty() && totalTokens > 0L) {
+                        item {
+                            ViviGlassCard(shape = RoundedCornerShape(20.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.stats_model_share_title),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    metrics.take(5).forEach { m ->
+                                        val mTokens = m.inputTokens + m.outputTokens
+                                        val share = (mTokens.toFloat() / totalTokens.toFloat()).coerceIn(0.02f, 1f)
+                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = m.modelId,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f),
+                                                )
+                                                Text(
+                                                    text = "${(share * 100).toInt()}% · ${formatCompactCount(mTokens)}",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                                    color = ViviCyan,
+                                                )
+                                            }
+                                            LinearProgressIndicator(
+                                                progress = { share },
+                                                modifier = Modifier.fillMaxWidth(),
+                                                color = ViviCyan,
+                                                trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

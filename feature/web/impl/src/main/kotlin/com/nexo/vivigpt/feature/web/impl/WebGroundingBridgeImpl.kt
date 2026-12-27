@@ -3,6 +3,7 @@ package com.nexo.vivigpt.feature.web.impl
 import com.nexo.vivigpt.core.common.PublicHttpAddresses
 import com.nexo.vivigpt.core.common.RetryAfterParser
 import com.nexo.vivigpt.core.common.SearchPassages
+import com.nexo.vivigpt.core.common.StructuredPageTextExtractor
 import com.nexo.vivigpt.core.data.WebCacheRepository
 import com.nexo.vivigpt.core.model.SearchDepth
 import com.nexo.vivigpt.core.model.WebCitation
@@ -186,8 +187,12 @@ class WebGroundingBridgeImpl(
                     error("Page requires JavaScript / Cloudflare verification")
                 }
                 val structuredJsonLd = extractJsonLdSummary(raw)
-                val bodyText = htmlToReadableText(raw)
+                val pageTitle = StructuredPageTextExtractor.extractTitle(raw)
+                val metaDesc = StructuredPageTextExtractor.extractMetaDescription(raw)
+                val bodyText = StructuredPageTextExtractor.extractReadableText(raw, maxChars = 13_000)
                 buildString {
+                    if (pageTitle.isNotBlank()) append("Title: ").append(pageTitle).append('\n')
+                    if (metaDesc.isNotBlank()) append("Description: ").append(metaDesc).append('\n')
                     if (structuredJsonLd.isNotBlank()) {
                         append("[Structured Metadata]\n").append(structuredJsonLd).append("\n\n")
                     }
@@ -312,9 +317,20 @@ class WebGroundingBridgeImpl(
     private suspend fun searchKeylessMulti(query: String, limit: Int): List<WebCitation> = coroutineScope {
         val ddgJob = async { runCatching { requestSemaphore.withPermit { searchDuckDuckGoHtml(query) } }.getOrDefault(emptyList()) }
         val wikiJob = async { runCatching { requestSemaphore.withPermit { searchWikipedia(query) } }.getOrDefault(emptyList()) }
-        val results = awaitAll(ddgJob, wikiJob).flatten()
-        if (results.isNotEmpty()) return@coroutineScope results.take(limit * 2)
-        runCatching { requestSemaphore.withPermit { searchBingHtml(query) } }.getOrDefault(emptyList())
+        val ddgResults = ddgJob.await()
+        val wikiResults = wikiJob.await()
+        val generalResults = ddgResults.toMutableList()
+        if (generalResults.size < 3) {
+            val liteResults = runCatching { requestSemaphore.withPermit { searchDuckDuckGoLite(query) } }.getOrDefault(emptyList())
+            generalResults += liteResults
+        }
+        if (generalResults.size < 3) {
+            val bingResults = runCatching { requestSemaphore.withPermit { searchBingHtml(query) } }.getOrDefault(emptyList())
+            generalResults += bingResults
+        }
+        (generalResults + wikiResults)
+            .distinctBy { canonicalKey(it.url) }
+            .take(maxOf(limit * 2, 10))
     }
 
     private fun searchDuckDuckGoHtml(query: String): List<WebCitation> {
@@ -329,7 +345,34 @@ class WebGroundingBridgeImpl(
             res.body?.string().orEmpty()
         }
         val linkRegex = Regex("(?s)<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>")
-        val snippetRegex = Regex("(?s)result__snippet[^>]*>(.*?)</a>")
+        val snippetRegex = Regex("(?s)class=\"[^\"]*result__snippet[^\"]*\"[^>]*>(.*?)</(?:a|div|span)>")
+        val links = linkRegex.findAll(html).toList()
+        val snippets = snippetRegex.findAll(html).map { stripHtml(it.groupValues[1]) }.toList()
+        return links.mapIndexedNotNull { idx, match ->
+            var href = match.groupValues[1]
+            val uddg = Regex("[?&]uddg=([^&]+)").find(href)?.groupValues?.get(1)
+            if (uddg != null) {
+                href = runCatching { URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(href)
+            }
+            if (!href.startsWith("http")) return@mapIndexedNotNull null
+            val title = stripHtml(match.groupValues[2]).ifBlank { domainOf(href) }
+            WebCitation(title = title, url = href, domain = domainOf(href), snippet = snippets.getOrElse(idx) { "" })
+        }
+    }
+
+    private fun searchDuckDuckGoLite(query: String): List<WebCitation> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val req = Request.Builder()
+            .url("https://lite.duckduckgo.com/lite/?q=$encoded")
+            .header("User-Agent", BROWSER_UA)
+            .header("Accept", "text/html,application/xhtml+xml")
+            .build()
+        val html = client.newCall(req).execute().use { res ->
+            if (!res.isSuccessful) return emptyList()
+            res.body?.string().orEmpty()
+        }
+        val linkRegex = Regex("(?is)<a[^>]*class=['\"]result-link['\"][^>]*href=['\"]([^'\"]+)['\"][^>]*>(.*?)</a>")
+        val snippetRegex = Regex("(?is)<td[^>]*class=['\"]result-snippet['\"][^>]*>(.*?)</td>")
         val links = linkRegex.findAll(html).toList()
         val snippets = snippetRegex.findAll(html).map { stripHtml(it.groupValues[1]) }.toList()
         return links.mapIndexedNotNull { idx, match ->

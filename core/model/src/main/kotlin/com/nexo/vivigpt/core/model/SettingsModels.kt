@@ -35,6 +35,75 @@ data class CustomOpenAiEndpoint(
 )
 
 @Serializable
+enum class AgentPermissionMode {
+    CONFIRM_ALL,
+    CONFIRM_RISKY,
+    FULL_AUTO,
+}
+
+@Serializable
+enum class AgentSettingsAccess {
+    OFF,
+    ASK,
+    ALLOWED,
+}
+
+@Serializable
+enum class ReminderRepeat {
+    NONE,
+    DAILY,
+    WEEKLY,
+}
+
+@Serializable
+data class ReminderRecord(
+    val id: String,
+    val text: String,
+    val triggerAtMs: Long,
+    val repeat: ReminderRepeat = ReminderRepeat.NONE,
+    val enabled: Boolean = true,
+    val sessionId: String? = null,
+    val createdAtMs: Long = 0L,
+)
+
+@Serializable
+enum class ToolCallStatus {
+    PENDING_APPROVAL,
+    RUNNING,
+    SUCCEEDED,
+    FAILED,
+    CANCELLED,
+}
+
+@Serializable
+data class ToolCallRecord(
+    val id: String,
+    val toolName: String,
+    val summary: String,
+    val argsPreview: String = "",
+    val output: String = "",
+    val status: ToolCallStatus = ToolCallStatus.SUCCEEDED,
+    val durationMs: Long = 0L,
+    val requiresApproval: Boolean = false,
+)
+
+@Serializable
+data class AgentQuestionOption(
+    val label: String,
+    val value: String,
+    val description: String = "",
+)
+
+@Serializable
+data class AgentQuestionPrompt(
+    val id: String,
+    val title: String,
+    val body: String = "",
+    val options: List<AgentQuestionOption> = emptyList(),
+    val allowCustomInput: Boolean = true,
+)
+
+@Serializable
 data class AppSettingsState(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = false,
@@ -73,6 +142,17 @@ data class AppSettingsState(
     val autoCompactTokens: Int = 0,
     val chatAgentsJson: String = "[]",
     val activeAgentId: String = "",
+    val agentPermissionMode: AgentPermissionMode = AgentPermissionMode.CONFIRM_RISKY,
+    val agentSettingsAccess: AgentSettingsAccess = AgentSettingsAccess.ASK,
+    val agentMaxContextTokens: Int = 128_000,
+    val agentMaxIterations: Int = 12,
+    val agentStallTimeoutSeconds: Int = 90,
+    val agentDeferTools: Boolean = true,
+    val agentRunTipsEnabled: Boolean = true,
+    val agentAutoContinueQuestions: Boolean = false,
+    val agentLiveUpdatesEnabled: Boolean = true,
+    val agentResumePrompt: String = "",
+    val remindersJson: String = "[]",
 )
 
 @Serializable

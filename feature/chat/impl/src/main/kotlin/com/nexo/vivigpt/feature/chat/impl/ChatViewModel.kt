@@ -38,7 +38,10 @@ import com.nexo.vivigpt.feature.web.api.WebGroundingBridge
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +53,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 
 class ChatViewModel(
@@ -91,6 +95,20 @@ class ChatViewModel(
             ) { settings, localModels, saved, sessions ->
                 Quad(settings, localModels, saved, sessions)
             }.collectLatest { (settings, localModels, saved, sessions) ->
+                if (!firebaseBuildEnabled && settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
+                    val fallbackProvider = if (settings.geminiByokKey.isNotBlank()) {
+                        AiProviderKind.GEMINI_BYOK
+                    } else {
+                        AiProviderKind.KILO_GATEWAY
+                    }
+                    val fallbackModelId = if (fallbackProvider == AiProviderKind.GEMINI_BYOK) {
+                        settings.geminiByokModelId.ifBlank { "gemini-4-hydrogen" }
+                    } else {
+                        "kilo-auto/free"
+                    }
+                    settingsRepository.setActiveModel(fallbackProvider, fallbackModelId)
+                    return@collectLatest
+                }
                 val currentSession = sessions.firstOrNull { it.id == _uiState.value.sessionId }
                 val kiloCatalog = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson)
                 val modelsDevMap = SettingsJsonCodecs.decodeModelsDevMap(settings.modelsDevJson)
@@ -337,6 +355,7 @@ class ChatViewModel(
     }
 
     private fun selectModel(provider: AiProviderKind, modelId: String) {
+        if (!firebaseBuildEnabled && provider == AiProviderKind.GEMINI_FREE_FIREBASE) return
         viewModelScope.launch {
             settingsRepository.setActiveModel(provider, modelId)
             val key = "${provider.name}::$modelId"
@@ -573,17 +592,135 @@ class ChatViewModel(
                 return true
             }
             raw.startsWith("/remind", ignoreCase = true) -> {
-                val reminderText = raw.removePrefix("/remind").trim()
-                if (reminderText.isNotEmpty()) {
+                val reminderRaw = raw.removePrefix("/remind").trim()
+                if (reminderRaw.isNotEmpty()) {
                     viewModelScope.launch {
-                        val sid = ensureSessionExists(reminderText.take(42))
-                        val updated = _uiState.value.todos + TodoItem(
+                        val sid = ensureSessionExists(reminderRaw.take(42))
+                        val parsed = com.nexo.vivigpt.core.common.ReminderTimeResolver.parseQuickCommand(reminderRaw)
+                        if (parsed != null) {
+                            val (triggerMs, repeat, cleanText) = parsed
+                            val record = com.nexo.vivigpt.core.model.ReminderRecord(
+                                id = UUID.randomUUID().toString(),
+                                text = cleanText,
+                                triggerAtMs = triggerMs,
+                                repeat = repeat,
+                                enabled = true,
+                                sessionId = sid,
+                                createdAtMs = System.currentTimeMillis(),
+                            )
+                            val current = com.nexo.vivigpt.core.common.SettingsJsonCodecs.decodeReminders(
+                                _uiState.value.settings.remindersJson,
+                            )
+                            settingsRepository.setRemindersJson(
+                                com.nexo.vivigpt.core.common.SettingsJsonCodecs.encodeReminders(current + record),
+                            )
+                            appContext?.let { ctx ->
+                                com.nexo.vivigpt.core.data.ViviReminderScheduler.schedule(ctx, record)
+                            }
+                            val updatedTodos = _uiState.value.todos + TodoItem(
+                                id = record.id,
+                                content = cleanText,
+                                status = TodoStatus.PENDING,
+                            )
+                            chatRepository.saveTodos(sid, updatedTodos)
+                            val label = com.nexo.vivigpt.core.common.ReminderTimeResolver.formatTimestamp(triggerMs)
+                            _effects.send(ChatEffect.ShowMessage("Reminder scheduled ($label): $cleanText"))
+                        }
+                    }
+                }
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                return true
+            }
+            raw.startsWith("/tools", ignoreCase = true) -> {
+                val query = raw.removePrefix("/tools").trim()
+                viewModelScope.launch {
+                    val sid = ensureSessionExists("Tools")
+                    val results = com.nexo.vivigpt.core.common.ViviToolCatalog.search(query, limit = 12)
+                    val report = buildString {
+                        appendLine("## Available Tools (/tools${if (query.isNotEmpty()) " $query" else ""})")
+                        results.forEach { t ->
+                            val flags = listOfNotNull(
+                                "deferred".takeIf { t.deferred },
+                                "approval".takeIf { t.requiresApproval },
+                                "read-only".takeIf { t.readOnly },
+                            ).joinToString(", ")
+                            appendLine("- **`${t.name}`** *($flags)* — ${t.summary}")
+                        }
+                    }
+                    chatRepository.saveMessage(
+                        sid,
+                        ChatMessage(
                             id = UUID.randomUUID().toString(),
-                            content = reminderText,
-                            status = TodoStatus.PENDING,
-                        )
-                        chatRepository.saveTodos(sid, updated)
-                        _effects.send(ChatEffect.ShowMessage("Reminder saved: $reminderText"))
+                            role = MessageRole.ASSISTANT,
+                            text = report,
+                            modelDisplayName = "ViviGpt Tools",
+                            createdAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                return true
+            }
+            raw.startsWith("/recall", ignoreCase = true) -> {
+                val query = raw.removePrefix("/recall").trim()
+                viewModelScope.launch {
+                    val sid = ensureSessionExists("Chat Recall")
+                    val hits = com.nexo.vivigpt.core.common.ChatRecallEngine.rankSessions(
+                        query = query,
+                        sessions = chatRepository.sessions.value,
+                        limit = 8,
+                    )
+                    val report = buildString {
+                        appendLine("## Chat Recall (/recall $query)")
+                        if (hits.isEmpty()) {
+                            appendLine("No matching conversations found.")
+                        } else {
+                            hits.forEach { hit ->
+                                appendLine("- **${hit.sessionTitle}** — ${hit.snippet}")
+                            }
+                        }
+                    }
+                    chatRepository.saveMessage(
+                        sid,
+                        ChatMessage(
+                            id = UUID.randomUUID().toString(),
+                            role = MessageRole.ASSISTANT,
+                            text = report,
+                            modelDisplayName = "ViviGpt Recall",
+                            createdAtMs = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                return true
+            }
+            raw.startsWith("/alarm", ignoreCase = true) -> {
+                val body = raw.removePrefix("/alarm").trim()
+                val match = Regex("""^(\d{1,2}):(\d{2})(?:\s+(.+))?$""").find(body)
+                viewModelScope.launch {
+                    val ctx = appContext
+                    if (ctx == null || match == null) {
+                        _effects.send(ChatEffect.ShowMessage("Usage: /alarm HH:MM [label]"))
+                    } else {
+                        val h = match.groupValues[1].toInt()
+                        val m = match.groupValues[2].toInt()
+                        val label = match.groupValues[3].trim().ifBlank { "ViviGpt" }
+                        val ok = com.nexo.vivigpt.core.data.ViviClockIntents.setAlarm(ctx, h, m, label)
+                        _effects.send(ChatEffect.ShowMessage(if (ok) "Opening Clock alarm %02d:%02d".format(h, m) else "Clock app unavailable"))
+                    }
+                }
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                return true
+            }
+            raw.startsWith("/timer", ignoreCase = true) -> {
+                val mins = raw.removePrefix("/timer").trim().split(' ').firstOrNull()?.toIntOrNull()
+                viewModelScope.launch {
+                    val ctx = appContext
+                    if (ctx == null || mins == null || mins <= 0) {
+                        _effects.send(ChatEffect.ShowMessage("Usage: /timer <minutes>"))
+                    } else {
+                        val ok = com.nexo.vivigpt.core.data.ViviClockIntents.setTimer(ctx, mins * 60, "ViviGpt Timer")
+                        _effects.send(ChatEffect.ShowMessage(if (ok) "Opening Clock timer (${mins}m)" else "Clock app unavailable"))
                     }
                 }
                 if (clearComposer) _uiState.update { it.copy(composerText = "") }
@@ -880,12 +1017,16 @@ class ChatViewModel(
             }
             if (shouldSearchWeb) {
                 _uiState.update { it.copy(isSearchingWeb = true) }
-                val effectiveDepth = if (settings.searchDepth == SearchDepth.OFF || settings.searchDepth == SearchDepth.AUTO) {
-                    SearchDepth.INSTANT
+                val effectiveDepth = if (settings.searchDepth == SearchDepth.OFF) {
+                    SearchDepth.AUTO
                 } else {
                     settings.searchDepth
                 }
+                val promptUrls = ChatCommandHelper.extractUrls(prompt)
                 val searchQuery = ChatCommandHelper.resolveWebSearchQuery(prompt, history, isExplicitWebFollowUp)
+                    .replace(Regex("""https?://\S+"""), " ")
+                    .trim()
+                    .ifBlank { prompt }
                 activitySteps += TurnActivityStep(
                     label = "Searching web",
                     detail = searchQuery.take(64),
@@ -894,42 +1035,68 @@ class ChatViewModel(
                 pushActivity("Searching web...")
                 val providerApiKey = settings.searchApiKeysByProvider[settings.searchProvider]
                     ?.takeIf { it.isNotBlank() } ?: settings.searchApiKey
-                val searchRes = webGroundingBridge?.search(
+                val primaryResults = webGroundingBridge?.search(
                     query = searchQuery.take(240),
                     depth = effectiveDepth,
                     providerId = settings.searchProvider,
                     apiKey = providerApiKey,
-                )
-                citations = searchRes?.getOrNull().orEmpty()
+                )?.getOrNull().orEmpty()
+                // Fallback to keyless multi-engine search if a keyed provider fails or returns empty.
+                val searchResults = if (primaryResults.isNotEmpty() || settings.searchProvider.equals("keyless", ignoreCase = true)) {
+                    primaryResults
+                } else {
+                    webGroundingBridge?.search(
+                        query = searchQuery.take(240),
+                        depth = effectiveDepth,
+                        providerId = "keyless",
+                        apiKey = "",
+                    )?.getOrNull().orEmpty()
+                }
+                val directCitations = promptUrls.map { url ->
+                    val domain = runCatching { java.net.URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault(url)
+                    WebCitation(title = domain, url = url, domain = domain, snippet = "Direct URL provided by user")
+                }
+                citations = (directCitations + searchResults).distinctBy { it.url.trimEnd('/').lowercase() }
                 activitySteps[activitySteps.lastIndex] = activitySteps.last().copy(
                     done = true,
                     detail = if (citations.isNotEmpty()) "${citations.size} sources found" else "No external results",
                 )
                 pushActivity(if (citations.isNotEmpty()) "Found ${citations.size} sources" else "Analyzing...")
-                if (citations.isNotEmpty() && effectiveDepth in setOf(
-                        SearchDepth.DEEP, SearchDepth.DEEP_RESEARCH, SearchDepth.MAX_RESEARCH,
-                    )
-                ) {
-                    val fetchCount = if (effectiveDepth == SearchDepth.MAX_RESEARCH) 3 else 2
+
+                if (citations.isNotEmpty()) {
+                    val fetchCount = when (effectiveDepth) {
+                        SearchDepth.MAX_RESEARCH -> 4
+                        SearchDepth.DEEP_RESEARCH, SearchDepth.DEEP -> 3
+                        else -> 2
+                    }
                     val tavilyKey = settings.searchApiKeysByProvider["tavily"] ?: settings.searchApiKey
-                    val excerpts = mutableListOf<String>()
                     activitySteps += TurnActivityStep(
                         label = "Reading sources",
                         detail = "Top $fetchCount pages",
                         done = false,
                     )
                     pushActivity("Reading $fetchCount sources...")
-                    citations.take(fetchCount).forEachIndexed { idx, source ->
-                        val pageText = webGroundingBridge?.fetchPage(source.url, tavilyExtractKey = tavilyKey)?.getOrNull().orEmpty()
-                        if (pageText.isNotBlank()) {
-                            val paragraphs = pageText.split(Regex("\\n{2,}")).map { it.trim() }.filter { it.length > 40 }
-                            val passage = if (paragraphs.isNotEmpty()) {
-                                SearchPassages.topPassages(prompt, paragraphs, limit = 3).joinToString("\n").take(1200)
-                            } else {
-                                pageText.take(900)
+                    val targets = citations.take(fetchCount)
+                    val excerpts = coroutineScope {
+                        targets.mapIndexed { idx, source ->
+                            async {
+                                val pageText = withTimeoutOrNull(6_500L) {
+                                    webGroundingBridge?.fetchPage(source.url, tavilyExtractKey = tavilyKey)?.getOrNull()
+                                }.orEmpty()
+                                if (pageText.isBlank()) return@async null
+                                val paragraphs = pageText.split(Regex("\\n{2,}|\\n"))
+                                    .map { it.trim() }
+                                    .filter { it.length > 40 }
+                                val passage = if (paragraphs.isNotEmpty()) {
+                                    SearchPassages.topPassages(prompt, paragraphs, limit = 4)
+                                        .joinToString("\n")
+                                        .take(1_400)
+                                } else {
+                                    pageText.take(1_000)
+                                }
+                                "[Source ${idx + 1} full read: ${source.domain} — ${source.url}]\n$passage"
                             }
-                            excerpts += "[Source ${idx + 1} full read: ${source.domain}]\n$passage"
-                        }
+                        }.awaitAll().filterNotNull()
                     }
                     activitySteps[activitySteps.lastIndex] = activitySteps.last().copy(
                         done = true,
@@ -950,14 +1117,23 @@ class ChatViewModel(
             val systemInstruction = ChatCommandHelper.buildSystemInstruction(
                 state = _uiState.value,
                 memoryRepository = memoryRepository,
+            )
+            val dynamicContext = ChatCommandHelper.buildTurnDynamicContext(
+                state = _uiState.value,
+                memoryRepository = memoryRepository,
                 citations = citations,
                 deepReadExcerpts = deepReadExcerpts,
             )
+            val outgoingPrompt = if (dynamicContext.isNotBlank()) {
+                "$dynamicContext\n\nUser request:\n$prompt"
+            } else {
+                prompt
+            }
 
             var writingPhaseAnnounced = false
             aiGateway.streamChat(
                 history = history,
-                userPrompt = prompt,
+                userPrompt = outgoingPrompt,
                 systemInstruction = systemInstruction,
                 settings = settings,
                 attachments = attachments,
@@ -1033,7 +1209,8 @@ class ChatViewModel(
                                 dynamicOverrides = modelsDevMap,
                             ),
                             fallbackModelUsed = event.fallbackModelUsed,
-                            reasoningTokens = ContextHygiene.estimateTokenCount(finalReasoning, 0),
+                            reasoningTokens = event.reasoningTokens.takeIf { it > 0L }
+                                ?: ContextHygiene.estimateTokenCount(finalReasoning, 0),
                             activitySteps = finalizedSteps,
                         )
                         chatRepository.updateMessage(

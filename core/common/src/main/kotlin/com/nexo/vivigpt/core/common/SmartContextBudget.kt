@@ -18,7 +18,7 @@ data class ContextTurn(
     val isError: Boolean = false,
 )
 
-data class MemoryCandidate(
+data class BudgetMemoryCandidate(
     val content: String,
     val isPinned: Boolean = false,
 )
@@ -115,7 +115,7 @@ object SmartContextBudget {
      * saving input tokens and preventing irrelevant context pollution.
      */
     fun selectRelevantMemories(
-        memories: List<MemoryCandidate>,
+        memories: List<BudgetMemoryCandidate>,
         prompt: String,
         maxCount: Int = 6,
         maxTokens: Long = 220L,

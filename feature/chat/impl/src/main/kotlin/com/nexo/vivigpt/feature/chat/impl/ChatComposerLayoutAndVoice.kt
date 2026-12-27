@@ -49,6 +49,9 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.AltRoute
 import androidx.compose.material.icons.rounded.HourglassTop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -58,6 +61,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -753,6 +757,7 @@ internal fun ComposerPrimaryActionButton(
     val scheme = MaterialTheme.colorScheme
     val haptics = LocalHapticFeedback.current
     var steerMenuOpen by remember { mutableStateOf(false) }
+    var confirmInterruptOpen by remember { mutableStateOf(false) }
 
     val active = canSend || showStopOnly || isVoiceLocked
     val corner by animateDpAsState(
@@ -855,7 +860,7 @@ internal fun ComposerPrimaryActionButton(
                     Column(Modifier.padding(vertical = 4.dp)) {
                         Text(stringResource(R.string.chat_steering_auto), style = MaterialTheme.typography.titleSmall)
                         Text(
-                            stringResource(R.string.composer_steer_next_desc),
+                            stringResource(R.string.composer_steer_next_desc_warn),
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )
@@ -875,7 +880,7 @@ internal fun ComposerPrimaryActionButton(
                 onClick = {
                     steerMenuOpen = false
                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onSendWithSteering(SteeringMode.AH_AUTO)
+                    confirmInterruptOpen = true
                 },
             )
             DropdownMenuItem(
@@ -907,6 +912,40 @@ internal fun ComposerPrimaryActionButton(
                 },
             )
         }
+    }
+
+    if (confirmInterruptOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmInterruptOpen = false },
+            title = { Text(stringResource(R.string.composer_steer_interrupt_confirm_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.composer_steer_interrupt_confirm_msg),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmInterruptOpen = false
+                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSendWithSteering(SteeringMode.AH_AUTO)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = scheme.error,
+                        contentColor = scheme.onError,
+                    ),
+                    modifier = Modifier.testTag("confirm_steer_interrupt_button"),
+                ) {
+                    Text(stringResource(R.string.composer_steer_interrupt_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmInterruptOpen = false }) {
+                    Text(stringResource(R.string.providers_custom_cancel))
+                }
+            },
+        )
     }
 }
 

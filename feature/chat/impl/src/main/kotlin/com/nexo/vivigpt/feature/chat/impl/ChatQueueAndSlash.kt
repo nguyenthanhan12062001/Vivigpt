@@ -37,7 +37,11 @@ import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TravelExplore
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -72,6 +76,10 @@ internal enum class QuickSlashCommand(val command: String, val icon: ImageVector
     PLAN("/plan", Icons.Outlined.Checklist),
     GOAL("/goal", Icons.Outlined.Flag),
     REMIND("/remind", Icons.Outlined.Schedule),
+    ALARM("/alarm", Icons.Outlined.Alarm),
+    TIMER("/timer", Icons.Outlined.Timer),
+    RECALL("/recall", Icons.Outlined.History),
+    TOOLS("/tools", Icons.Outlined.Build),
     IMPROVE("/improve", Icons.Outlined.AutoAwesome),
     COMPACT("/compact", Icons.Outlined.Compress),
     AUTOCOMPACT("/autocompact", Icons.Outlined.SettingsSuggest),
@@ -136,6 +144,10 @@ internal fun ComposerSlashMenu(
                         QuickSlashCommand.PLAN -> stringResource(R.string.slash_plan_sub)
                         QuickSlashCommand.GOAL -> stringResource(R.string.slash_goal_sub)
                         QuickSlashCommand.REMIND -> stringResource(R.string.slash_remind_sub)
+                        QuickSlashCommand.ALARM -> stringResource(R.string.slash_alarm_sub)
+                        QuickSlashCommand.TIMER -> stringResource(R.string.slash_timer_sub)
+                        QuickSlashCommand.RECALL -> stringResource(R.string.slash_recall_sub)
+                        QuickSlashCommand.TOOLS -> stringResource(R.string.slash_tools_sub)
                         QuickSlashCommand.IMPROVE -> stringResource(R.string.slash_improve_sub)
                         QuickSlashCommand.COMPACT -> stringResource(R.string.slash_compact_sub)
                         QuickSlashCommand.AUTOCOMPACT -> stringResource(R.string.slash_autocompact_sub)

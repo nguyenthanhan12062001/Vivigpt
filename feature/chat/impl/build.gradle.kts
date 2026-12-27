@@ -42,6 +42,7 @@ dependencies {
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
+  implementation(libs.coil.compose)
   implementation(libs.kotlinx.coroutines.android)
   debugImplementation(libs.androidx.compose.ui.tooling)
 }

@@ -24,8 +24,11 @@ private const val REVEAL_STEP_MS = 33L
  * returns the full text immediately when streaming finishes.
  */
 @Composable
-internal fun rememberPacedResponseText(target: String, live: Boolean): String {
-    if (!live) return target
+internal fun rememberPacedResponseText(
+    target: String,
+    live: Boolean,
+    messageKey: Any = Unit,
+): String {
     val context = LocalContext.current
     val animationsOn = remember(context) {
         Settings.Global.getFloat(
@@ -34,22 +37,30 @@ internal fun rememberPacedResponseText(target: String, live: Boolean): String {
             1f,
         ) > 0f
     }
-    if (!animationsOn) return target
 
     val latest = rememberUpdatedState(target)
-    val revealed = remember { mutableIntStateOf(0) }
-    val clamped = revealed.intValue.coerceAtMost(target.length)
-    if (clamped != revealed.intValue) revealed.intValue = clamped
+    val revealed = remember(messageKey) { mutableIntStateOf(if (live) 0 else target.length) }
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(messageKey, live, animationsOn) {
+        if (!live || !animationsOn) {
+            revealed.intValue = latest.value.length
+            return@LaunchedEffect
+        }
         var lastTick = 0L
         fun hasMore(): Boolean {
             val txt = latest.value
-            val cur = revealed.intValue
+            val cur = revealed.intValue.coerceAtMost(txt.length)
             return nextRevealBoundary(txt, cur, cur + 1) > cur
         }
         while (true) {
-            snapshotFlow { hasMore() }.first { it }
+            snapshotFlow {
+                val txt = latest.value
+                val cur = revealed.intValue
+                if (cur > txt.length) {
+                    revealed.intValue = txt.length
+                }
+                hasMore()
+            }.first { it }
             while (hasMore()) {
                 withFrameMillis { frameMs ->
                     val elapsed = frameMs - lastTick
@@ -57,7 +68,7 @@ internal fun rememberPacedResponseText(target: String, live: Boolean): String {
                     val dt = if (elapsed > REVEAL_STEP_MS * 4) REVEAL_STEP_MS else elapsed
                     lastTick = frameMs
                     val txt = latest.value
-                    val cur = revealed.intValue
+                    val cur = revealed.intValue.coerceAtMost(txt.length)
                     val backlog = (txt.length - cur).coerceAtLeast(0)
                     val delta = maxOf(backlog * dt / PACE_WINDOW_MS, MIN_CHARS_PER_SEC * dt / 1000L, 1L).toInt()
                     revealed.intValue = maxOf(cur, nextRevealBoundary(txt, cur, cur + delta))
@@ -65,6 +76,8 @@ internal fun rememberPacedResponseText(target: String, live: Boolean): String {
             }
         }
     }
+
+    if (!live || !animationsOn) return target
 
     var end = revealed.intValue.coerceAtMost(target.length)
     if (end in 1 until target.length && Character.isHighSurrogate(target[end - 1])) {

@@ -20,7 +20,7 @@ android {
     versionName = "1.0"
 
     // Toggle to false if sharing an APK without Firebase AI Logic quota
-    buildConfigField("boolean", "ENABLE_FIREBASE_AI_LOGIC", "true")
+    buildConfigField("boolean", "ENABLE_FIREBASE_AI_LOGIC", "false")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

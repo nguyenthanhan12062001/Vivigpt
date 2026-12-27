@@ -69,6 +69,7 @@ import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
+import com.nexo.vivigpt.core.model.WebCitation
 import java.util.Locale
 import kotlin.math.abs
 
@@ -78,26 +79,121 @@ internal fun RichNodeBlock(
     inkColor: Color,
     headerTint: Color,
     onSelectPrompt: (String) -> Unit,
+    onOpenUrl: (String) -> Unit = {},
+    onCopy: (String) -> Unit = {},
+    onOpenCitation: (WebCitation) -> Unit = { cit -> onOpenUrl(cit.url) },
+    interactionState: RichUiInteractionState = rememberRichUiInteractionState("default"),
 ) {
+    val callbacks = remember(onSelectPrompt, onOpenUrl, onCopy, onOpenCitation) {
+        RichUiActionCallbacks(
+            onSendPrompt = onSelectPrompt,
+            onOpenUrl = onOpenUrl,
+            onCopyText = onCopy,
+            onOpenCitation = onOpenCitation,
+        )
+    }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         nodes.forEach { node ->
-            when (node) {
-                is RichNode.Callout -> RichCalloutCard(node, inkColor)
-                is RichNode.Metrics -> RichMetricsRow(node, inkColor)
-                is RichNode.Chart -> RichChartCard(node, inkColor)
-                is RichNode.Steps -> RichStepsCard(node, inkColor)
-                is RichNode.Details -> RichDetailsCard(node, inkColor)
-                is RichNode.Choices -> RichChoicesCard(node, inkColor, onSelectPrompt)
-                is RichNode.Table -> ComparisonTableCard(
-                    headers = node.columns,
-                    rows = node.rows,
-                    textColor = inkColor,
-                    headerTint = headerTint,
-                    titleOverride = node.title.ifBlank { null },
-                )
-                RichNode.Divider -> HorizontalDivider(color = inkColor.copy(alpha = 0.1f))
-            }
+            RenderRichNode(
+                node = node,
+                inkColor = inkColor,
+                headerTint = headerTint,
+                state = interactionState,
+                callbacks = callbacks,
+            )
         }
+    }
+}
+
+@Composable
+private fun RenderRichNode(
+    node: RichNode,
+    inkColor: Color,
+    headerTint: Color,
+    state: RichUiInteractionState,
+    callbacks: RichUiActionCallbacks,
+) {
+    val renderChild: @Composable (RichNode) -> Unit = { child ->
+        RenderRichNode(child, inkColor, headerTint, state, callbacks)
+    }
+    when (node) {
+        // Existing Core
+        is RichNode.Callout -> RichCalloutCard(node, inkColor)
+        is RichNode.Metrics -> RichMetricsRow(node, inkColor)
+        is RichNode.Chart -> RichChartCard(node, inkColor)
+        is RichNode.Steps -> RichStepsCard(node, inkColor)
+        is RichNode.Details -> RichDetailsCard(node, inkColor)
+        is RichNode.Choices -> RichChoicesCard(node, inkColor, callbacks.onSendPrompt)
+        is RichNode.Table -> ComparisonTableCard(
+            headers = node.columns,
+            rows = node.rows,
+            textColor = inkColor,
+            headerTint = headerTint,
+            titleOverride = node.title.ifBlank { null },
+        )
+        RichNode.Divider -> HorizontalDivider(color = inkColor.copy(alpha = 0.1f))
+
+        // Text
+        is RichNode.Badge -> RichBadgeNode(node, inkColor)
+        is RichNode.Caption -> RichCaptionNode(node, inkColor)
+        is RichNode.Math -> ArtifactPreviewCard(
+            language = "latex",
+            source = node.expression,
+            inkColor = inkColor,
+            onCopy = callbacks.onCopyText,
+        )
+
+        // Layout
+        is RichNode.Box -> RichBoxNode(node, inkColor, renderChild)
+        is RichNode.Row -> RichRowNode(node, renderChild)
+        is RichNode.Column -> RichColumnNode(node, renderChild)
+        is RichNode.Grid -> RichGridNode(node, renderChild)
+        is RichNode.Stack -> RichStackNode(node, renderChild)
+        is RichNode.Card -> RichCardNode(node, inkColor, state, callbacks, renderChild)
+        is RichNode.Carousel -> RichCarouselNode(node, inkColor, renderChild)
+        is RichNode.Popover -> RichPopoverNode(node, inkColor, renderChild)
+        is RichNode.Reveal -> RichRevealNode(node, inkColor, renderChild)
+
+        // Data
+        is RichNode.PieChart -> RichPieChartNode(node, inkColor)
+        is RichNode.Progress -> RichProgressNode(node, inkColor)
+
+        // Media
+        is RichNode.Image -> RichImageNode(node, inkColor)
+        is RichNode.ImageGallery -> RichImageGalleryNode(node, inkColor)
+        is RichNode.Video -> RichVideoNode(node, inkColor, callbacks.onOpenUrl)
+
+        // Interactive
+        is RichNode.Button -> RichButtonNode(node, state, callbacks)
+        is RichNode.TextInput -> RichTextInputNode(node, state)
+        is RichNode.Textarea -> RichTextareaNode(node, state)
+        is RichNode.Checkbox -> RichCheckboxNode(node, inkColor, state)
+        is RichNode.RadioGroup -> RichRadioGroupNode(node, inkColor, state)
+        is RichNode.Select -> RichSelectNode(node, state)
+        is RichNode.Slider -> RichSliderNode(node, inkColor, state)
+        is RichNode.DatePicker -> RichDatePickerNode(node, state)
+        is RichNode.Form -> RichFormNode(node, inkColor, headerTint, state, callbacks, renderChild)
+
+        // Specialized
+        is RichNode.CodeBlock -> Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (node.title.isNotBlank()) {
+                Text(
+                    text = node.title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = inkColor.copy(alpha = 0.78f),
+                )
+            }
+            HighlightedCodeCard(
+                language = node.language,
+                code = node.code,
+                textColor = inkColor,
+                onCopy = callbacks.onCopyText,
+            )
+        }
+        is RichNode.Citation -> RichCitationNode(node, inkColor, callbacks.onOpenCitation)
+        is RichNode.EntityLink -> RichEntityLinkNode(node, inkColor, callbacks)
+        is RichNode.FileReference -> RichFileReferenceNode(node, inkColor, callbacks.onCopyText)
     }
 }
 
@@ -202,7 +298,11 @@ private fun RichMetricsRow(node: RichNode.Metrics, inkColor: Color) {
 
 @Composable
 private fun RichChartCard(chart: RichNode.Chart, inkColor: Color) {
-    val palette = listOf(ViviViolet, ViviCyan, ViviIndigo, Color(0xFF10B981))
+    val seriesColors = remember(chart.series) {
+        chart.series.mapIndexed { idx, s ->
+            parseOptionalHexColor(s.colorHex, RichChartPalette[idx % RichChartPalette.size])
+        }
+    }
     val pointCount = chart.series.minOfOrNull { it.points.size } ?: return
     if (pointCount < 2) return
 
@@ -213,9 +313,18 @@ private fun RichChartCard(chart: RichNode.Chart, inkColor: Color) {
     val activeIndices = chart.series.indices.filter { visibleFlags.getOrElse(it) { true } }
         .ifEmpty { listOf(0) }
     val safeIdx = selectedIdx.coerceIn(0, pointCount - 1)
-    val allVals = activeIndices.flatMap { si -> chart.series[si].points.take(pointCount).map { it.value } }
-    val minV = minOf(0.0, allVals.minOrNull() ?: 0.0)
-    val maxV = maxOf(0.0, allVals.maxOrNull() ?: 1.0)
+    val isStacked = chart.stacked || chart.kind == "stacked_bar"
+    val allVals = if (isStacked) {
+        (0 until pointCount).flatMap { pi ->
+            val posSum = activeIndices.sumOf { si -> chart.series[si].points[pi].value.coerceAtLeast(0.0) }
+            val negSum = activeIndices.sumOf { si -> chart.series[si].points[pi].value.coerceAtMost(0.0) }
+            listOf(posSum, negSum)
+        }
+    } else {
+        activeIndices.flatMap { si -> chart.series[si].points.take(pointCount).map { it.value } }
+    }
+    val minV = chart.minY ?: minOf(0.0, allVals.minOrNull() ?: 0.0)
+    val maxV = chart.maxY ?: maxOf(0.0, allVals.maxOrNull() ?: 1.0)
     val span = (maxV - minV).takeIf { it > 0.0 } ?: 1.0
 
     Surface(
@@ -255,14 +364,14 @@ private fun RichChartCard(chart: RichNode.Chart, inkColor: Color) {
                         Text(
                             text = "${s.name}: ${formatChartNumber(v)} ${chart.unit}".trim(),
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = palette[si % palette.size],
+                            color = seriesColors[si],
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
                 }
             }
 
-            if (chart.series.size > 1) {
+            if (chart.showLegend && chart.series.size > 1) {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -300,36 +409,82 @@ private fun RichChartCard(chart: RichNode.Chart, inkColor: Color) {
                 val zeroY = yFor(0.0)
                 drawLine(inkColor.copy(alpha = 0.2f), Offset(0f, zeroY), Offset(size.width, zeroY), 1.dp.toPx())
 
-                activeIndices.forEachIndexed { group, si ->
-                    val pts = chart.series[si].points.take(pointCount)
-                    val color = palette[si % palette.size]
-                    if (chart.kind == "line") {
-                        val path = Path()
-                        pts.forEachIndexed { i, p ->
-                            val x = cell * (i + 0.5f)
-                            val y = yFor(p.value)
-                            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                        }
-                        drawPath(path, color = color, style = Stroke(2.5.dp.toPx()))
-                        pts.forEachIndexed { i, p ->
-                            drawCircle(
-                                color = color,
-                                radius = if (i == safeIdx) 5.5.dp.toPx() else 3.dp.toPx(),
-                                center = Offset(cell * (i + 0.5f), yFor(p.value)),
-                            )
-                        }
-                    } else {
-                        val barSlot = (cell * 0.72f) / activeIndices.size
-                        pts.forEachIndexed { i, p ->
-                            val py = yFor(p.value)
-                            val top = minOf(py, zeroY)
-                            val barH = abs(py - zeroY).coerceAtLeast(2.dp.toPx())
+                if (isStacked) {
+                    val barW = (cell * 0.62f).coerceAtLeast(4.dp.toPx())
+                    for (i in 0 until pointCount) {
+                        var posAcc = 0.0
+                        var negAcc = 0.0
+                        activeIndices.forEach { si ->
+                            val v = chart.series[si].points[i].value
+                            val color = seriesColors[si]
+                            val startV: Double
+                            val endV: Double
+                            if (v >= 0.0) {
+                                startV = posAcc
+                                endV = posAcc + v
+                                posAcc = endV
+                            } else {
+                                startV = negAcc
+                                endV = negAcc + v
+                                negAcc = endV
+                            }
+                            val y1 = yFor(startV)
+                            val y2 = yFor(endV)
+                            val top = minOf(y1, y2)
+                            val h = abs(y2 - y1).coerceAtLeast(2.dp.toPx())
                             drawRoundRect(
-                                color = if (i == safeIdx) color else color.copy(alpha = 0.55f),
-                                topLeft = Offset(cell * i + cell * 0.14f + group * barSlot, top),
-                                size = Size((barSlot * 0.88f).coerceAtLeast(2.dp.toPx()), barH),
-                                cornerRadius = CornerRadius(4.dp.toPx()),
+                                color = if (i == safeIdx) color else color.copy(alpha = 0.68f),
+                                topLeft = Offset(cell * i + (cell - barW) / 2f, top),
+                                size = Size(barW, h),
+                                cornerRadius = CornerRadius(3.dp.toPx()),
                             )
+                        }
+                    }
+                } else {
+                    activeIndices.forEachIndexed { group, si ->
+                        val pts = chart.series[si].points.take(pointCount)
+                        val color = seriesColors[si]
+                        if (chart.kind == "line" || chart.kind == "area") {
+                            val linePath = Path()
+                            val areaPath = Path()
+                            pts.forEachIndexed { i, p ->
+                                val x = cell * (i + 0.5f)
+                                val y = yFor(p.value)
+                                if (i == 0) {
+                                    linePath.moveTo(x, y)
+                                    areaPath.moveTo(x, zeroY)
+                                    areaPath.lineTo(x, y)
+                                } else {
+                                    linePath.lineTo(x, y)
+                                    areaPath.lineTo(x, y)
+                                }
+                            }
+                            if (chart.kind == "area") {
+                                areaPath.lineTo(cell * (pts.size - 0.5f), zeroY)
+                                areaPath.close()
+                                drawPath(areaPath, color = color.copy(alpha = 0.2f))
+                            }
+                            drawPath(linePath, color = color, style = Stroke(2.5.dp.toPx()))
+                            pts.forEachIndexed { i, p ->
+                                drawCircle(
+                                    color = color,
+                                    radius = if (i == safeIdx) 5.5.dp.toPx() else 3.dp.toPx(),
+                                    center = Offset(cell * (i + 0.5f), yFor(p.value)),
+                                )
+                            }
+                        } else {
+                            val barSlot = (cell * 0.72f) / activeIndices.size
+                            pts.forEachIndexed { i, p ->
+                                val py = yFor(p.value)
+                                val top = minOf(py, zeroY)
+                                val barH = abs(py - zeroY).coerceAtLeast(2.dp.toPx())
+                                drawRoundRect(
+                                    color = if (i == safeIdx) color else color.copy(alpha = 0.55f),
+                                    topLeft = Offset(cell * i + cell * 0.14f + group * barSlot, top),
+                                    size = Size((barSlot * 0.88f).coerceAtLeast(2.dp.toPx()), barH),
+                                    cornerRadius = CornerRadius(4.dp.toPx()),
+                                )
+                            }
                         }
                     }
                 }
@@ -378,7 +533,7 @@ private fun RichChartCard(chart: RichNode.Chart, inkColor: Color) {
                                 text = chart.series[si].name,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = palette[si % palette.size],
+                                color = seriesColors[si],
                                 modifier = Modifier.width(96.dp),
                             )
                         }

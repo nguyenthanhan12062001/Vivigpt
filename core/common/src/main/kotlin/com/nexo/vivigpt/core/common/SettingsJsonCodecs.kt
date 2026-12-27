@@ -5,6 +5,7 @@ import com.nexo.vivigpt.core.model.ChatAgentProfile
 import com.nexo.vivigpt.core.model.DefaultModelCatalog
 import com.nexo.vivigpt.core.model.FallbackPolicy
 import com.nexo.vivigpt.core.model.ModelVisibilityPrefs
+import com.nexo.vivigpt.core.model.ReminderRecord
 import kotlinx.serialization.json.Json
 
 object SettingsJsonCodecs {
@@ -44,4 +45,10 @@ object SettingsJsonCodecs {
 
     fun encodeChatAgents(agents: List<ChatAgentProfile>): String =
         json.encodeToString(agents)
+
+    fun decodeReminders(raw: String): List<ReminderRecord> =
+        runCatching { json.decodeFromString<List<ReminderRecord>>(raw) }.getOrDefault(emptyList())
+
+    fun encodeReminders(reminders: List<ReminderRecord>): String =
+        json.encodeToString(reminders)
 }

@@ -18,11 +18,16 @@ class LocalInferenceBridgeImpl(
         }.getOrDefault(false)
     }
 
+    private external fun nativeIsEngineLinked(): Boolean
+
+    private fun isNativeEngineLinked(): Boolean =
+        nativeLibraryLoaded && runCatching { nativeIsEngineLinked() }.getOrDefault(false)
+
     override suspend fun isReady(modelId: String): Boolean {
         val ctx = context ?: return false
         val safeName = modelId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val file = File(File(ctx.noBackupFilesDir, "local-models"), "$safeName.gguf")
-        return nativeLibraryLoaded && file.exists() && GgufMetadata.inspectFile(file).valid
+        return isNativeEngineLinked() && file.exists() && GgufMetadata.inspectFile(file).valid
     }
 
     override suspend fun generate(
@@ -45,7 +50,7 @@ class LocalInferenceBridgeImpl(
             !inspection.valid -> {
                 "Selected file for ${model.name} failed GGUF verification: ${inspection.error ?: "invalid header"}."
             }
-            !nativeLibraryLoaded -> {
+            !isNativeEngineLinked() -> {
                 "GGUF verified (v${inspection.version}, ${inspection.architecture.ifBlank { "unknown" }}, ${inspection.tensorCount} tensors). Native llama.cpp runtime (libvivi_local.so) is not bundled in this cloud APK build — switch to Gemini Free, BYOK, or Kilo Gateway to chat immediately."
             }
             else -> {

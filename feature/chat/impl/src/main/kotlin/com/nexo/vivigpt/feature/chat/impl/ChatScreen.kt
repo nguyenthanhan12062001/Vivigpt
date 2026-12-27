@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -196,7 +198,9 @@ fun ChatScreen(
     val matchedMessageIndices by remember(state.messages, findNeedle) {
         derivedStateOf {
             if (findNeedle.isEmpty()) emptyList()
-            else state.messages.indices.filter { state.messages[it].text.contains(findNeedle, ignoreCase = true) }
+            else state.messages.indices.filter {
+                stripMarkdownForSearch(state.messages[it].text).contains(findNeedle, ignoreCase = true)
+            }
         }
     }
 
@@ -235,7 +239,7 @@ fun ChatScreen(
         if (state.messages.isNotEmpty()) {
             if (state.messages.lastOrNull()?.role == MessageRole.USER) autoFollowBottom = true
             if (autoFollowBottom && !listState.isScrollInProgress) {
-                listState.scrollToItem(state.messages.lastIndex, scrollOffset = 1_000_000)
+                listState.scrollToBottom(state.messages.lastIndex)
             }
         }
     }
@@ -243,7 +247,7 @@ fun ChatScreen(
     val lastMessageTailLength = state.messages.lastOrNull()?.text?.length ?: 0
     LaunchedEffect(lastMessageTailLength) {
         if (state.isGenerating && autoFollowBottom && !listState.isScrollInProgress && state.messages.isNotEmpty()) {
-            listState.scrollToItem(state.messages.lastIndex, scrollOffset = 1_000_000)
+            listState.scrollToBottom(state.messages.lastIndex)
         }
     }
 
@@ -335,18 +339,15 @@ fun ChatScreen(
                     if (state.compactionSummary.isNotBlank()) {
                         CompactionBanner(onClick = { viewModel.onEvent(ChatUiEvent.ToggleContextDialog(true)) })
                     }
-                    TaskPlanBanner(
-                        todos = state.todos,
-                        onToggleTodo = { viewModel.onEvent(ChatUiEvent.ToggleTodoStatus(it)) },
-                        onClearTodos = { viewModel.onEvent(ChatUiEvent.ClearTodos) },
-                    )
                 }
             },
             bottomBar = {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    AgentStatusBar(
-                        statusText = state.liveStatusText,
-                        isGenerating = state.isGenerating,
+                    FloatingTaskDock(
+                        sessionKey = state.sessionId,
+                        todos = state.todos,
+                        onToggleTodo = { viewModel.onEvent(ChatUiEvent.ToggleTodoStatus(it)) },
+                        onDismissAll = { viewModel.onEvent(ChatUiEvent.ClearTodos) },
                     )
                     ChatComposerDock(
                         state = state,
@@ -620,4 +621,30 @@ fun ChatScreen(
             onDismiss = { viewModel.onEvent(ChatUiEvent.ToggleContextDialog(false)) },
         )
     }
+}
+
+private suspend fun LazyListState.scrollToBottom(lastIndex: Int) {
+    if (lastIndex < 0) return
+    scrollToItem(lastIndex)
+    val lastVisible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == lastIndex } ?: return
+    val overflow = (lastVisible.offset + lastVisible.size) - layoutInfo.viewportEndOffset
+    if (overflow > 0) {
+        scrollBy(overflow.toFloat())
+    }
+}
+
+private val MarkdownLinkRegex = Regex("\\[([^]]+)]\\([^)]+\\)")
+private val MarkdownHeadingRegex = Regex("(?m)^#{1,6}\\s+")
+private val MarkdownBlockquoteRegex = Regex("(?m)^>\\s?")
+private val MarkdownFenceRegex = Regex("```[^\\n]*")
+private val MarkdownEmphasisRegex = Regex("[*_~`]+")
+
+private fun stripMarkdownForSearch(raw: String): String {
+    if (raw.isEmpty()) return raw
+    return raw
+        .replace(MarkdownFenceRegex, "")
+        .replace(MarkdownLinkRegex, "$1")
+        .replace(MarkdownHeadingRegex, "")
+        .replace(MarkdownBlockquoteRegex, "")
+        .replace(MarkdownEmphasisRegex, "")
 }

@@ -99,6 +99,9 @@ fun SettingsScreen(
     onOpenMemory: () -> Unit,
     onOpenStats: () -> Unit,
     onOpenLocalModels: () -> Unit,
+    onOpenAgentBehavior: () -> Unit = {},
+    onOpenReminders: () -> Unit = {},
+    onOpenStorage: () -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -129,6 +132,12 @@ fun SettingsScreen(
     val appearanceSub = stringResource(R.string.settings_item_appearance_sub)
     val statsTitle = stringResource(R.string.settings_item_stats)
     val statsSub = stringResource(R.string.settings_item_stats_sub)
+    val agentTitle = stringResource(R.string.settings_item_agent_behavior)
+    val agentSub = stringResource(R.string.settings_item_agent_behavior_sub)
+    val remindersTitle = stringResource(R.string.settings_item_reminders)
+    val remindersSub = stringResource(R.string.settings_item_reminders_sub)
+    val storageTitle = stringResource(R.string.settings_item_storage)
+    val storageSub = stringResource(R.string.settings_item_storage_sub)
     val lockTitle = stringResource(R.string.settings_biometric_lock)
     val lockSub = stringResource(R.string.settings_biometric_lock_sub)
 
@@ -286,6 +295,15 @@ fun SettingsScreen(
                                     testTag = "settings_row_local_models",
                                     onClick = onOpenLocalModels,
                                 )
+                                HorizontalDivider(color = glass.glassBorder.copy(alpha = 0.4f))
+                                SettingsRowItem(
+                                    icon = Icons.Outlined.SmartToy,
+                                    tint = ViviCyan,
+                                    title = agentTitle,
+                                    subtitle = agentSub,
+                                    testTag = "settings_row_agent_behavior",
+                                    onClick = onOpenAgentBehavior,
+                                )
                             }
                         }
                     }
@@ -349,6 +367,15 @@ fun SettingsScreen(
                                     testTag = "settings_row_stats",
                                     onClick = onOpenStats,
                                 )
+                                HorizontalDivider(color = glass.glassBorder.copy(alpha = 0.4f))
+                                SettingsRowItem(
+                                    icon = Icons.Outlined.Settings,
+                                    tint = ViviViolet,
+                                    title = remindersTitle,
+                                    subtitle = remindersSub,
+                                    testTag = "settings_row_reminders",
+                                    onClick = onOpenReminders,
+                                )
                             }
                         }
                     }
@@ -369,6 +396,15 @@ fun SettingsScreen(
                                     subtitle = "${settings.themeMode.name} · ${settings.appLanguage.name}",
                                     testTag = "settings_row_appearance",
                                     onClick = onOpenAppearance,
+                                )
+                                HorizontalDivider(color = glass.glassBorder.copy(alpha = 0.4f))
+                                SettingsRowItem(
+                                    icon = Icons.Outlined.Cloud,
+                                    tint = ViviCyan,
+                                    title = storageTitle,
+                                    subtitle = storageSub,
+                                    testTag = "settings_row_storage",
+                                    onClick = onOpenStorage,
                                 )
                                 HorizontalDivider(color = glass.glassBorder.copy(alpha = 0.4f))
                                 Row(
@@ -490,7 +526,11 @@ private fun FeaturedProvidersCard(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = stringResource(R.string.settings_item_providers_sub),
+                        text = if (firebaseBuildEnabled) {
+                            stringResource(R.string.settings_item_providers_sub)
+                        } else {
+                            stringResource(R.string.settings_item_providers_sub).removePrefix("Gemini Free, ")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = scheme.onSurfaceVariant,
                         maxLines = 1,
@@ -506,13 +546,15 @@ private fun FeaturedProvidersCard(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                PathwayStatusChip(
-                    label = "Gemini Free",
-                    sub = if (firebaseBuildEnabled && settings.firebaseFreeEnabled) "Ready" else "Off",
-                    icon = Icons.Outlined.AutoAwesome,
-                    highlighted = settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
-                    accent = ViviCyan,
-                )
+                if (firebaseBuildEnabled) {
+                    PathwayStatusChip(
+                        label = "Gemini Free",
+                        sub = if (settings.firebaseFreeEnabled) "Ready" else "Off",
+                        icon = Icons.Outlined.AutoAwesome,
+                        highlighted = settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
+                        accent = ViviCyan,
+                    )
+                }
                 PathwayStatusChip(
                     label = "Gemini BYOK",
                     sub = maskedKey,

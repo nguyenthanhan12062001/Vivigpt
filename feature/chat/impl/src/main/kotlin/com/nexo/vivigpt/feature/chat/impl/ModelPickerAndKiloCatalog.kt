@@ -209,21 +209,23 @@ internal fun ModelPickerSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if (state.modelFilterTab == ModelFilterTab.ALL && needle.isEmpty()) {
-                    item {
-                        val firebaseEnabled = state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled
-                        PathwayPickerRow(
-                            title = stringResource(R.string.model_gemini_free_title),
-                            subtitle = "gemini-4-hydrogen",
-                            badgeText = stringResource(
-                                if (firebaseEnabled) R.string.model_gemini_free_badge else R.string.model_firebase_disabled_badge,
-                            ),
-                            badgeColor = if (firebaseEnabled) glass.success else scheme.error,
-                            selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
-                            icon = Icons.Outlined.AutoAwesome,
-                            iconTint = ViviCyan,
-                            testTag = "pathway_gemini_free",
-                            onClick = { onSelectModel(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen") },
-                        )
+                    if (state.firebaseBuildEnabled) {
+                        item {
+                            val firebaseEnabled = state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled
+                            PathwayPickerRow(
+                                title = stringResource(R.string.model_gemini_free_title),
+                                subtitle = "gemini-4-hydrogen",
+                                badgeText = stringResource(
+                                    if (firebaseEnabled) R.string.model_gemini_free_badge else R.string.model_firebase_disabled_badge,
+                                ),
+                                badgeColor = if (firebaseEnabled) glass.success else scheme.error,
+                                selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
+                                icon = Icons.Outlined.AutoAwesome,
+                                iconTint = ViviCyan,
+                                testTag = "pathway_gemini_free",
+                                onClick = { onSelectModel(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen") },
+                            )
+                        }
                     }
                     item {
                         val hasKey = state.settings.geminiByokKey.isNotBlank()

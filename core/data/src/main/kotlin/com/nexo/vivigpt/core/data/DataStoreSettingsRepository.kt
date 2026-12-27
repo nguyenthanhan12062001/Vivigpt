@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.nexo.vivigpt.core.model.AgentPermissionMode
+import com.nexo.vivigpt.core.model.AgentSettingsAccess
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppLanguage
 import com.nexo.vivigpt.core.model.AppSettingsState
@@ -88,6 +90,21 @@ class DataStoreSettingsRepository(
             autoCompactTokens = prefs[KEY_AUTO_COMPACT_TOKENS] ?: 0,
             chatAgentsJson = prefs[KEY_CHAT_AGENTS_JSON] ?: "[]",
             activeAgentId = prefs[KEY_ACTIVE_AGENT_ID].orEmpty(),
+            agentPermissionMode = prefs[KEY_AGENT_PERMISSION_MODE]?.let {
+                runCatching { AgentPermissionMode.valueOf(it) }.getOrNull()
+            } ?: AgentPermissionMode.CONFIRM_RISKY,
+            agentSettingsAccess = prefs[KEY_AGENT_SETTINGS_ACCESS]?.let {
+                runCatching { AgentSettingsAccess.valueOf(it) }.getOrNull()
+            } ?: AgentSettingsAccess.ASK,
+            agentMaxContextTokens = prefs[KEY_AGENT_MAX_CONTEXT] ?: 128_000,
+            agentMaxIterations = prefs[KEY_AGENT_MAX_ITERATIONS] ?: 12,
+            agentStallTimeoutSeconds = prefs[KEY_AGENT_STALL_TIMEOUT] ?: 90,
+            agentDeferTools = prefs[KEY_AGENT_DEFER_TOOLS] ?: true,
+            agentRunTipsEnabled = prefs[KEY_AGENT_RUN_TIPS] ?: true,
+            agentAutoContinueQuestions = prefs[KEY_AGENT_AUTO_CONTINUE] ?: false,
+            agentLiveUpdatesEnabled = prefs[KEY_AGENT_LIVE_UPDATES] ?: true,
+            agentResumePrompt = prefs[KEY_AGENT_RESUME_PROMPT].orEmpty(),
+            remindersJson = prefs[KEY_REMINDERS_JSON] ?: "[]",
         )
     }
 
@@ -278,6 +295,50 @@ class DataStoreSettingsRepository(
         context.viviSettingsDataStore.edit { it[KEY_ACTIVE_AGENT_ID] = agentId }
     }
 
+    override suspend fun setAgentPermissionMode(mode: AgentPermissionMode) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_PERMISSION_MODE] = mode.name }
+    }
+
+    override suspend fun setAgentSettingsAccess(access: AgentSettingsAccess) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_SETTINGS_ACCESS] = access.name }
+    }
+
+    override suspend fun setAgentMaxContextTokens(tokens: Int) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_MAX_CONTEXT] = tokens.coerceIn(8_000, 1_000_000) }
+    }
+
+    override suspend fun setAgentMaxIterations(iterations: Int) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_MAX_ITERATIONS] = iterations.coerceIn(0, 100) }
+    }
+
+    override suspend fun setAgentStallTimeoutSeconds(seconds: Int) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_STALL_TIMEOUT] = seconds.coerceIn(15, 600) }
+    }
+
+    override suspend fun setAgentDeferTools(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_DEFER_TOOLS] = enabled }
+    }
+
+    override suspend fun setAgentRunTipsEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_RUN_TIPS] = enabled }
+    }
+
+    override suspend fun setAgentAutoContinueQuestions(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_AUTO_CONTINUE] = enabled }
+    }
+
+    override suspend fun setAgentLiveUpdatesEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_LIVE_UPDATES] = enabled }
+    }
+
+    override suspend fun setAgentResumePrompt(prompt: String) {
+        context.viviSettingsDataStore.edit { it[KEY_AGENT_RESUME_PROMPT] = prompt.trim() }
+    }
+
+    override suspend fun setRemindersJson(json: String) {
+        context.viviSettingsDataStore.edit { it[KEY_REMINDERS_JSON] = json }
+    }
+
     private companion object {
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
@@ -316,5 +377,16 @@ class DataStoreSettingsRepository(
         val KEY_AUTO_COMPACT_TOKENS = intPreferencesKey("auto_compact_tokens")
         val KEY_CHAT_AGENTS_JSON = stringPreferencesKey("chat_agents_json")
         val KEY_ACTIVE_AGENT_ID = stringPreferencesKey("active_agent_id")
+        val KEY_AGENT_PERMISSION_MODE = stringPreferencesKey("agent_permission_mode")
+        val KEY_AGENT_SETTINGS_ACCESS = stringPreferencesKey("agent_settings_access")
+        val KEY_AGENT_MAX_CONTEXT = intPreferencesKey("agent_max_context_tokens")
+        val KEY_AGENT_MAX_ITERATIONS = intPreferencesKey("agent_max_iterations")
+        val KEY_AGENT_STALL_TIMEOUT = intPreferencesKey("agent_stall_timeout_seconds")
+        val KEY_AGENT_DEFER_TOOLS = booleanPreferencesKey("agent_defer_tools")
+        val KEY_AGENT_RUN_TIPS = booleanPreferencesKey("agent_run_tips_enabled")
+        val KEY_AGENT_AUTO_CONTINUE = booleanPreferencesKey("agent_auto_continue_questions")
+        val KEY_AGENT_LIVE_UPDATES = booleanPreferencesKey("agent_live_updates_enabled")
+        val KEY_AGENT_RESUME_PROMPT = stringPreferencesKey("agent_resume_prompt")
+        val KEY_REMINDERS_JSON = stringPreferencesKey("reminders_json")
     }
 }

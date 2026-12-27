@@ -44,6 +44,7 @@ import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 data class SharedPayload(
     val text: String,
     val imageUri: Uri? = null,
+    val extraImageCount: Int = 0,
 )
 
 private enum class ShareQuickAction {
@@ -118,7 +119,11 @@ fun ShareToChatSheet(
                                 modifier = Modifier.size(18.dp),
                             )
                             Text(
-                                text = payload.imageUri.lastPathSegment ?: "image",
+                                text = if (payload.extraImageCount > 0) {
+                                    stringResource(R.string.share_sheet_multi_images, payload.extraImageCount + 1)
+                                } else {
+                                    payload.imageUri.lastPathSegment ?: "image"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

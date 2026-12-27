@@ -1,6 +1,7 @@
 package com.nexo.vivigpt.feature.chat.impl
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -175,135 +177,164 @@ internal fun ChatThinkingAndActivityPill(
         else -> stringResource(R.string.msg_reasoning_only, durationSec)
     }
 
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = glass.glassSurfaceElevated,
-        border = BorderStroke(1.dp, glass.glassBorder),
+    val cornerRadius by androidx.compose.animation.core.animateDpAsState(
+        targetValue = if (expanded) 14.dp else 18.dp,
+        label = "thinking_card_corner",
+    )
+
+    Box(
         modifier = Modifier
+            .then(if (expanded) Modifier.fillMaxWidth() else Modifier)
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(50))
             .clickable { expanded = !expanded }
             .testTag("thinking_activity_pill"),
+        contentAlignment = Alignment.CenterStart,
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            when {
-                message.isStreaming -> ViviDotLoading(color = scheme.primary)
-                stoppedByUser -> Icon(
-                    imageVector = Icons.Outlined.StopCircle,
-                    contentDescription = null,
-                    tint = scheme.onSurfaceVariant,
-                    modifier = Modifier.size(14.dp),
-                )
-                message.isError -> Icon(
-                    imageVector = Icons.Outlined.ErrorOutline,
-                    contentDescription = null,
-                    tint = scheme.error,
-                    modifier = Modifier.size(14.dp),
-                )
-                else -> Icon(
-                    imageVector = Icons.Filled.Check,
-                    contentDescription = null,
-                    tint = glass.success,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Text(
-                text = pillLabel,
-                style = MaterialTheme.typography.labelMedium,
-                color = scheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Icon(
-                imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = scheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-    }
-
-    AnimatedVisibility(visible = expanded) {
-        val reasoningScroll = rememberScrollState()
-        val railColor = scheme.outlineVariant.copy(alpha = 0.7f)
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = glass.glassSurfaceElevated.copy(alpha = 0.78f),
-            border = BorderStroke(1.dp, glass.glassBorder),
+            shape = RoundedCornerShape(cornerRadius),
+            color = glass.glassSurfaceElevated,
+            border = BorderStroke(0.75.dp, glass.glassBorder),
             modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 220.dp),
+                .animateContentSize()
+                .then(if (expanded) Modifier.fillMaxWidth() else Modifier),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .containChatDetailScroll()
-                    .verticalScroll(reasoningScroll)
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (steps.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        steps.forEach { step ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Column(modifier = if (expanded) Modifier.fillMaxWidth() else Modifier) {
+                Row(
+                    modifier = Modifier
+                        .then(if (expanded) Modifier.fillMaxWidth() else Modifier)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    when {
+                        message.isStreaming -> ViviDotLoading(
+                            color = scheme.primary,
+                            modifier = Modifier.scale(0.72f),
+                        )
+                        stoppedByUser -> Icon(
+                            imageVector = Icons.Outlined.StopCircle,
+                            contentDescription = null,
+                            tint = scheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        message.isError -> Icon(
+                            imageVector = Icons.Outlined.ErrorOutline,
+                            contentDescription = null,
+                            tint = scheme.error,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        else -> Icon(
+                            imageVector = Icons.Filled.Check,
+                            contentDescription = null,
+                            tint = glass.success,
+                            modifier = Modifier.size(12.dp),
+                        )
+                    }
+                    Text(
+                        text = pillLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (expanded) Modifier.weight(1f) else Modifier,
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+
+            AnimatedVisibility(visible = expanded) {
+                val reasoningScroll = rememberScrollState()
+                val railColor = scheme.outlineVariant.copy(alpha = 0.7f)
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(thickness = 0.5.dp, color = glass.glassBorder)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .containChatDetailScroll()
+                            .verticalScroll(reasoningScroll)
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (steps.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                steps.forEach { step ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = when {
+                                                step.isError -> Icons.Outlined.ErrorOutline
+                                                step.done -> Icons.Filled.Check
+                                                else -> Icons.Outlined.SmartToy
+                                            },
+                                            contentDescription = null,
+                                            tint = when {
+                                                step.isError -> scheme.error
+                                                step.done -> glass.success
+                                                else -> scheme.primary
+                                            },
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = if (step.detail.isNotBlank()) "${step.label} · ${step.detail}" else step.label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = scheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val hasReasoning = message.reasoningText.isNotBlank()
+                        val modelLabel = message.modelDisplayName.ifBlank { "ViviGpt" }
+                        if (hasReasoning) {
+                            if (steps.isNotEmpty()) {
+                                HorizontalDivider(thickness = 0.5.dp, color = glass.glassBorder)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .drawBehind {
+                                        drawLine(
+                                            color = railColor,
+                                            start = Offset(2.dp.toPx(), 2.dp.toPx()),
+                                            end = Offset(2.dp.toPx(), size.height - 2.dp.toPx()),
+                                            strokeWidth = 2.dp.toPx(),
+                                        )
+                                    }
+                                    .padding(start = 10.dp),
                             ) {
-                                Icon(
-                                    imageVector = when {
-                                        step.isError -> Icons.Outlined.ErrorOutline
-                                        step.done -> Icons.Filled.Check
-                                        else -> Icons.Outlined.SmartToy
-                                    },
-                                    contentDescription = null,
-                                    tint = when {
-                                        step.isError -> scheme.error
-                                        step.done -> glass.success
-                                        else -> scheme.primary
-                                    },
-                                    modifier = Modifier.size(13.dp),
-                                )
                                 Text(
-                                    text = if (step.detail.isNotBlank()) "${step.label} · ${step.detail}" else step.label,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = message.reasoningText,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                                     color = scheme.onSurfaceVariant,
                                 )
                             }
-                        }
-                    }
-                    if (message.reasoningText.isNotBlank()) {
-                        HorizontalDivider(color = glass.glassBorder)
-                    }
-                }
-                val detailBody = message.reasoningText.ifBlank {
-                    "${message.modelDisplayName.ifBlank { "ViviGpt" }} • $durationSec"
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .drawBehind {
-                            drawLine(
-                                color = railColor,
-                                start = Offset(2.dp.toPx(), 2.dp.toPx()),
-                                end = Offset(2.dp.toPx(), size.height - 2.dp.toPx()),
-                                strokeWidth = 2.dp.toPx(),
+                        } else if (steps.isEmpty() || steps.none { it.label.contains(modelLabel, ignoreCase = true) }) {
+                            val metaLabel = if (reasoningTokens > 0L) {
+                                "$modelLabel • $durationSec • $reasoningTokens tok"
+                            } else {
+                                "$modelLabel • $durationSec"
+                            }
+                            Text(
+                                text = metaLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                color = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.padding(start = 19.dp),
                             )
                         }
-                        .padding(start = 12.dp),
-                ) {
-                    Text(
-                        text = detailBody,
-                        style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
-                        color = scheme.onSurfaceVariant,
-                    )
+                    }
                 }
             }
         }
     }
+}
 }
 
 @Composable

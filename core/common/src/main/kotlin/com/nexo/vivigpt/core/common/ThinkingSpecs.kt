@@ -13,7 +13,14 @@ object ThinkingSpecs {
                 ThinkingLevelOption.MEDIUM,
                 ThinkingLevelOption.HIGH,
             )
-            "flash-lite" in lower || "helium" in lower || "flash" in lower -> listOf(
+            "helium" in lower -> listOf(
+                ThinkingLevelOption.MINIMAL,
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+                ThinkingLevelOption.XHIGH,
+            )
+            "flash-lite" in lower || "flash" in lower -> listOf(
                 ThinkingLevelOption.MINIMAL,
                 ThinkingLevelOption.LOW,
                 ThinkingLevelOption.MEDIUM,
@@ -104,11 +111,13 @@ object ThinkingSpecs {
 
     fun geminiApiThinkingLevelString(modelId: String, requested: ThinkingLevelOption): String {
         val clamped = clampLevel(modelId, requested)
+        val isHelium = "helium" in modelId.lowercase(Locale.ROOT)
         return when (clamped) {
             ThinkingLevelOption.MINIMAL -> "MINIMAL"
             ThinkingLevelOption.OFF, ThinkingLevelOption.LOW -> "LOW"
             ThinkingLevelOption.MEDIUM -> "MEDIUM"
-            ThinkingLevelOption.HIGH, ThinkingLevelOption.XHIGH, ThinkingLevelOption.MAX -> "HIGH"
+            ThinkingLevelOption.XHIGH, ThinkingLevelOption.MAX -> if (isHelium) "XHIGH" else "HIGH"
+            ThinkingLevelOption.HIGH -> "HIGH"
         }
     }
 }

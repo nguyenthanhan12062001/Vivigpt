@@ -25,15 +25,19 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -55,7 +59,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nexo.vivigpt.core.designsystem.R
@@ -80,8 +86,10 @@ fun WebAndVoiceSettingsScreen(
     val context = LocalContext.current
     val samplePhrase = stringResource(R.string.voice_tts_sample_text)
     var groqDraft by remember(settings.groqApiKey) { mutableStateOf(settings.groqApiKey) }
+    var groqKeyVisible by remember { mutableStateOf(false) }
     val activeProviderKey = settings.searchApiKeysByProvider[settings.searchProvider] ?: settings.searchApiKey
     var searchKeyDraft by remember(settings.searchProvider, activeProviderKey) { mutableStateOf(activeProviderKey) }
+    var searchKeyVisible by remember { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
     val savedToastText = stringResource(R.string.web_api_key_saved)
 
@@ -192,7 +200,24 @@ fun WebAndVoiceSettingsScreen(
                                             onValueChange = { searchKeyDraft = it },
                                             label = { Text(stringResource(R.string.web_api_key_label)) },
                                             placeholder = { Text(stringResource(R.string.providers_api_key_hint)) },
-                                            visualTransformation = PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = { searchKeyVisible = !searchKeyVisible },
+                                                    modifier = Modifier.testTag("toggle_search_api_key_visibility"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (searchKeyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                        contentDescription = stringResource(
+                                                            if (searchKeyVisible) R.string.providers_hide_api_key else R.string.providers_show_api_key,
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                            visualTransformation = if (searchKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(
+                                                autoCorrectEnabled = false,
+                                                keyboardType = KeyboardType.Password,
+                                            ),
                                             singleLine = true,
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -310,9 +335,28 @@ fun WebAndVoiceSettingsScreen(
                                             onValueChange = { groqDraft = it },
                                             label = { Text(stringResource(R.string.providers_your_api_key)) },
                                             placeholder = { Text(stringResource(R.string.providers_api_key_hint)) },
-                                            visualTransformation = PasswordVisualTransformation(),
+                                            trailingIcon = {
+                                                IconButton(
+                                                    onClick = { groqKeyVisible = !groqKeyVisible },
+                                                    modifier = Modifier.testTag("toggle_groq_key_visibility"),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (groqKeyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                                        contentDescription = stringResource(
+                                                            if (groqKeyVisible) R.string.providers_hide_api_key else R.string.providers_show_api_key,
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                            visualTransformation = if (groqKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                                            keyboardOptions = KeyboardOptions(
+                                                autoCorrectEnabled = false,
+                                                keyboardType = KeyboardType.Password,
+                                            ),
                                             singleLine = true,
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("groq_api_key_input"),
                                         )
                                         Button(
                                             onClick = { viewModel.onEvent(WebVoiceUiEvent.SaveGroqKey(groqDraft)) },

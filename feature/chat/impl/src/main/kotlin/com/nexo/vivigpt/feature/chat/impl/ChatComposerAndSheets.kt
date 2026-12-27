@@ -28,12 +28,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -201,44 +202,48 @@ internal fun ChatComposerDock(
         modifier = Modifier
             .fillMaxWidth()
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(vertical = 8.dp),
+            .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+            .padding(top = 2.dp, bottom = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-            ChatRunTipHost(
-                isGenerating = state.isGenerating,
-                settings = state.settings,
-            )
+        if (state.queuedEntries.isNotEmpty()) {
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+                MessageQueueCard(
+                    queuedEntries = state.queuedEntries,
+                    steeringMode = state.settings.steeringMode,
+                    isGenerating = state.isGenerating,
+                    onToggleSteeringMode = {
+                        val next = if (state.settings.steeringMode == SteeringMode.AH_AUTO) {
+                            SteeringMode.AFTER_TASK
+                        } else {
+                            SteeringMode.AH_AUTO
+                        }
+                        onEvent(ChatUiEvent.SetSteeringMode(next))
+                    },
+                    onSendNow = { onEvent(ChatUiEvent.SendNowQueued(it)) },
+                    onEdit = { onEvent(ChatUiEvent.EditQueuedEntry(it)) },
+                    onReorder = { id, delta -> onEvent(ChatUiEvent.ReorderQueueEntry(id, delta)) },
+                    onRemove = { onEvent(ChatUiEvent.RemoveQueuedPrompt(it)) },
+                    onClear = { onEvent(ChatUiEvent.ClearQueue) },
+                )
+            }
         }
 
-        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-            MessageQueueCard(
-                queuedEntries = state.queuedEntries,
-                steeringMode = state.settings.steeringMode,
-                isGenerating = state.isGenerating,
-                onToggleSteeringMode = {
-                    val next = if (state.settings.steeringMode == SteeringMode.AH_AUTO) {
-                        SteeringMode.AFTER_TASK
-                    } else {
-                        SteeringMode.AH_AUTO
-                    }
-                    onEvent(ChatUiEvent.SetSteeringMode(next))
-                },
-                onSendNow = { onEvent(ChatUiEvent.SendNowQueued(it)) },
-                onEdit = { onEvent(ChatUiEvent.EditQueuedEntry(it)) },
-                onReorder = { id, delta -> onEvent(ChatUiEvent.ReorderQueueEntry(id, delta)) },
-                onRemove = { onEvent(ChatUiEvent.RemoveQueuedPrompt(it)) },
-                onClear = { onEvent(ChatUiEvent.ClearQueue) },
-            )
-        }
+        ChatRunTipHost(
+            isGenerating = state.isGenerating,
+            settings = state.settings,
+        )
 
-        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-            ComposerSlashMenu(
-                rawInput = state.composerText,
-                onSelect = { cmd ->
+        val showSlashMenu = state.composerText.let { raw ->
+            val lastToken = raw.substringAfterLast(' ').substringAfterLast('\n')
+            (raw.startsWith("/") && !raw.contains(' ')) || lastToken.startsWith("/")
+        }
+        if (showSlashMenu) {
+            Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+                ComposerSlashMenu(
+                    rawInput = state.composerText,
+                    onSelect = { cmd ->
                     when (cmd) {
                         QuickSlashCommand.BTW -> {
                             onEvent(ChatUiEvent.ComposerTextChanged(""))
@@ -251,6 +256,13 @@ internal fun ChatComposerDock(
                         QuickSlashCommand.PLAN -> onEvent(ChatUiEvent.ComposerTextChanged("/plan "))
                         QuickSlashCommand.GOAL -> onEvent(ChatUiEvent.ComposerTextChanged("/goal "))
                         QuickSlashCommand.REMIND -> onEvent(ChatUiEvent.ComposerTextChanged("/remind "))
+                        QuickSlashCommand.ALARM -> onEvent(ChatUiEvent.ComposerTextChanged("/alarm "))
+                        QuickSlashCommand.TIMER -> onEvent(ChatUiEvent.ComposerTextChanged("/timer "))
+                        QuickSlashCommand.RECALL -> onEvent(ChatUiEvent.ComposerTextChanged("/recall "))
+                        QuickSlashCommand.TOOLS -> {
+                            onEvent(ChatUiEvent.ComposerTextChanged(""))
+                            onEvent(ChatUiEvent.SendMessage("/tools"))
+                        }
                         QuickSlashCommand.IMPROVE -> {
                             onEvent(ChatUiEvent.ComposerTextChanged(""))
                             onEvent(ChatUiEvent.RequestImprovePrompt)
@@ -287,6 +299,7 @@ internal fun ChatComposerDock(
                     }
                 },
             )
+        }
         }
 
         if (state.showOfflineWebSearchToggle) {

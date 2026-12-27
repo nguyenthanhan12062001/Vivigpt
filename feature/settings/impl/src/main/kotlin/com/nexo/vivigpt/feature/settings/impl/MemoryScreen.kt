@@ -44,7 +44,9 @@ import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Upload
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +59,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -171,6 +174,8 @@ fun MemoryScreen(
     var noteDraft by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
     var showMap by remember { mutableStateOf(false) }
+    var showTopicsView by remember { mutableStateOf(false) }
+    var memoryPendingDelete by remember { mutableStateOf<MemoryEntry?>(null) }
     val expandedGroups = remember {
         mutableStateMapOf<MemoryCategory, Boolean>().apply {
             MemoryCategory.entries.forEach { put(it, true) }
@@ -406,14 +411,74 @@ fun MemoryScreen(
                             }
                         }
                     } else {
-                        grouped.forEach { (category, entries) ->
-                            item(key = "group_${category.name}") {
-                                val open = expandedGroups[category] != false
-                                val accent = categoryWheelColor(category)
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    MemoryCategoryHeader(
-                                        category = category,
-                                        count = entries.size,
+                        item {
+                            val topicsLabel = stringResource(R.string.memory_view_topics)
+                            val catLabel = stringResource(R.string.memory_view_categories)
+                            MemoryViewToggleRow(
+                                topicsSelected = showTopicsView,
+                                categoriesLabel = catLabel,
+                                topicsLabel = topicsLabel,
+                                onSelectTopics = { showTopicsView = it },
+                            )
+                        }
+                        if (showTopicsView) {
+                            val topicGroups = com.nexo.vivigpt.core.common.MemoryTopicsEngine.groupByTopic(activeMemories)
+                            topicGroups.forEach { topicGroup ->
+                                item(key = "topic_${topicGroup.topic}") {
+                                    ViviGlassCard(shape = RoundedCornerShape(20.dp)) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = topicGroup.topic,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = categoryWheelColor(topicGroup.category),
+                                                )
+                                                Text(
+                                                    text = "${topicGroup.entries.size}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            if (topicGroup.relatedTopics.isNotEmpty()) {
+                                                Text(
+                                                    text = stringResource(
+                                                        R.string.memory_related_topics,
+                                                        topicGroup.relatedTopics.joinToString(", "),
+                                                    ),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                            topicGroup.entries.forEach { entry ->
+                                                Text(
+                                                    text = "• ${entry.content}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            grouped.forEach { (category, entries) ->
+                                item(key = "group_${category.name}") {
+                                    val open = expandedGroups[category] != false
+                                    val accent = categoryWheelColor(category)
+                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        MemoryCategoryHeader(
+                                            category = category,
+                                            count = entries.size,
                                         accent = accent,
                                         open = open,
                                         onToggle = { expandedGroups[category] = !open },
@@ -425,13 +490,14 @@ fun MemoryScreen(
                                                     entry = entry,
                                                     accent = accent,
                                                     onTogglePin = { viewModel.onEvent(SettingsUiEvent.TogglePinMemory(entry.id)) },
-                                                    onDelete = { viewModel.onEvent(SettingsUiEvent.DeleteMemory(entry.id)) },
+                                                    onDelete = { memoryPendingDelete = entry },
                                                 )
                                             }
                                         }
                                     }
                                 }
                             }
+                        }
                         }
                     }
                 }
@@ -443,6 +509,40 @@ fun MemoryScreen(
         MemoryConstellationDialog(
             memories = state.memories,
             onDismiss = { showMap = false },
+        )
+    }
+
+    val pendingDelete = memoryPendingDelete
+    if (pendingDelete != null) {
+        AlertDialog(
+            onDismissRequest = { memoryPendingDelete = null },
+            title = { Text(stringResource(R.string.memory_delete_confirm_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.memory_delete_confirm_msg),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.onEvent(SettingsUiEvent.DeleteMemory(pendingDelete.id))
+                        memoryPendingDelete = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_memory_button"),
+                ) {
+                    Text(stringResource(R.string.chat_delete_confirm_btn))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { memoryPendingDelete = null }) {
+                    Text(stringResource(R.string.providers_custom_cancel))
+                }
+            },
         )
     }
 }
@@ -651,6 +751,32 @@ private fun categoryWheelColor(category: MemoryCategory): Color {
             android.graphics.Color.HSVToColor(
                 floatArrayOf(hue, if (isDark) 0.48f else 0.64f, if (isDark) 0.94f else 0.72f),
             ),
+        )
+    }
+}
+
+@Composable
+private fun MemoryViewToggleRow(
+    topicsSelected: Boolean,
+    categoriesLabel: String,
+    topicsLabel: String,
+    onSelectTopics: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = !topicsSelected,
+            onClick = { onSelectTopics(false) },
+            label = { Text(categoriesLabel) },
+            modifier = Modifier.testTag("memory_view_categories_chip"),
+        )
+        FilterChip(
+            selected = topicsSelected,
+            onClick = { onSelectTopics(true) },
+            label = { Text(topicsLabel) },
+            modifier = Modifier.testTag("memory_view_topics_chip"),
         )
     }
 }

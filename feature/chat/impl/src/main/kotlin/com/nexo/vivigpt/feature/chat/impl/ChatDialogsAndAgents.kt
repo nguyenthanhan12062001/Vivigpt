@@ -142,9 +142,11 @@ internal fun ChatRetryDialog(
     onDismiss: () -> Unit,
     onRetryWith: (AiProviderKind, String) -> Unit,
 ) {
-    val candidates = remember(state.kiloCatalogModels, state.settings.customEndpoints) {
+    val candidates = remember(state.firebaseBuildEnabled, state.kiloCatalogModels, state.settings.customEndpoints) {
         buildList {
-            add(Triple(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen", "Gemini 4 Hydrogen (Free)"))
+            if (state.firebaseBuildEnabled) {
+                add(Triple(AiProviderKind.GEMINI_FREE_FIREBASE, "gemini-4-hydrogen", "Gemini 4 Hydrogen (Free)"))
+            }
             add(Triple(AiProviderKind.GEMINI_BYOK, state.settings.geminiByokModelId, "Gemini BYOK (${state.settings.geminiByokModelId})"))
             state.kiloCatalogModels.take(12).forEach { model ->
                 add(Triple(model.provider, model.id, "${model.displayName} (Kilo Free)"))

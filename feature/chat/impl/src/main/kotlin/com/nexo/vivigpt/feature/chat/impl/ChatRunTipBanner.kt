@@ -116,66 +116,71 @@ internal fun ChatRunTipHost(
         val textRes = visibleTipRes ?: return@AnimatedVisibility
         val glass = LocalViviGlass.current
         val scheme = MaterialTheme.colorScheme
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = glass.glassSurfaceElevated,
-            border = BorderStroke(1.dp, glass.glassBorder),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .testTag("run_tip_card"),
+                .padding(bottom = 2.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Column(modifier = Modifier.animateContentSize()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .clickable(role = Role.Button) { expanded = !expanded }
-                        .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = glass.glassSurfaceElevated,
+                border = BorderStroke(0.75.dp, glass.glassBorder),
+                modifier = Modifier
+                    .fillMaxWidth(0.67f)
+                    .testTag("run_tip_card"),
+            ) {
+                Column(modifier = Modifier.animateContentSize()) {
+                    Row(
                         modifier = Modifier
-                            .size(30.dp)
-                            .background(ViviCyan.copy(alpha = 0.16f), ViviScallopShape()),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clickable(role = Role.Button) { expanded = !expanded }
+                            .padding(start = 10.dp, top = 5.dp, bottom = 5.dp, end = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Lightbulb,
-                            contentDescription = null,
-                            tint = ViviCyan,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .background(ViviCyan.copy(alpha = 0.16f), ViviScallopShape()),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Lightbulb,
+                                contentDescription = null,
+                                tint = ViviCyan,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                        ) {
+                            Text(
+                                text = stringResource(R.string.tips_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = ViviCyan,
+                            )
+                            Text(
+                                text = stringResource(textRes),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = if (expanded) Int.MAX_VALUE else 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { visibleTipRes = null }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = stringResource(R.string.tips_dismiss),
+                                tint = scheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                    ) {
-                        Text(
-                            text = stringResource(R.string.tips_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = ViviCyan,
-                        )
-                        Text(
-                            text = stringResource(textRes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                            maxLines = if (expanded) Int.MAX_VALUE else 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    IconButton(onClick = { visibleTipRes = null }) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.tips_dismiss),
-                            tint = scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
                 if (expanded) {
                     Row(
                         modifier = Modifier
@@ -194,4 +199,5 @@ internal fun ChatRunTipHost(
             }
         }
     }
+}
 }

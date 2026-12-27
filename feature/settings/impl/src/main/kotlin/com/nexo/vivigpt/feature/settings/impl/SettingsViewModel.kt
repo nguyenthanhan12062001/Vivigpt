@@ -9,6 +9,8 @@ import com.nexo.vivigpt.core.data.MemoryRepository
 import com.nexo.vivigpt.core.data.SettingsRepository
 import com.nexo.vivigpt.core.data.UsageRepository
 import com.nexo.vivigpt.core.llm.AiGateway
+import com.nexo.vivigpt.core.model.AgentPermissionMode
+import com.nexo.vivigpt.core.model.AgentSettingsAccess
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppLanguage
 import com.nexo.vivigpt.core.model.AppSettingsState
@@ -20,7 +22,9 @@ import com.nexo.vivigpt.core.model.FallbackTarget
 import com.nexo.vivigpt.core.model.MemoryCategory
 import com.nexo.vivigpt.core.model.MemoryEntry
 import com.nexo.vivigpt.core.model.ProviderUsageMetric
+import com.nexo.vivigpt.core.model.ReminderRecord
 import com.nexo.vivigpt.core.model.StatsPeriod
+import com.nexo.vivigpt.core.model.SteeringMode
 import com.nexo.vivigpt.core.model.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -94,6 +98,18 @@ sealed interface SettingsUiEvent {
     data class SetBiometricLock(val enabled: Boolean) : SettingsUiEvent
     data class SetBiometricRelockMinutes(val minutes: Int) : SettingsUiEvent
     data class SelectStatsPeriod(val period: StatsPeriod) : SettingsUiEvent
+    data class SetAgentPermissionMode(val mode: AgentPermissionMode) : SettingsUiEvent
+    data class SetAgentSettingsAccess(val access: AgentSettingsAccess) : SettingsUiEvent
+    data class SetAgentMaxContextTokens(val tokens: Int) : SettingsUiEvent
+    data class SetAgentMaxIterations(val iterations: Int) : SettingsUiEvent
+    data class SetAgentStallTimeoutSeconds(val seconds: Int) : SettingsUiEvent
+    data class SetSteeringMode(val mode: SteeringMode) : SettingsUiEvent
+    data class SetAgentDeferTools(val enabled: Boolean) : SettingsUiEvent
+    data class SetAgentRunTipsEnabled(val enabled: Boolean) : SettingsUiEvent
+    data class SetAgentAutoContinueQuestions(val enabled: Boolean) : SettingsUiEvent
+    data class SetAgentLiveUpdatesEnabled(val enabled: Boolean) : SettingsUiEvent
+    data class SetAgentResumePrompt(val prompt: String) : SettingsUiEvent
+    data class SaveReminders(val reminders: List<ReminderRecord>) : SettingsUiEvent
 }
 
 sealed interface SettingsEffect {
@@ -264,6 +280,42 @@ class SettingsViewModel(
             is SettingsUiEvent.SelectStatsPeriod -> {
                 _statsPeriod.value = event.period
                 _uiState.update { it.copy(statsPeriod = event.period) }
+            }
+            is SettingsUiEvent.SetAgentPermissionMode -> viewModelScope.launch {
+                settingsRepository.setAgentPermissionMode(event.mode)
+            }
+            is SettingsUiEvent.SetAgentSettingsAccess -> viewModelScope.launch {
+                settingsRepository.setAgentSettingsAccess(event.access)
+            }
+            is SettingsUiEvent.SetAgentMaxContextTokens -> viewModelScope.launch {
+                settingsRepository.setAgentMaxContextTokens(event.tokens)
+            }
+            is SettingsUiEvent.SetAgentMaxIterations -> viewModelScope.launch {
+                settingsRepository.setAgentMaxIterations(event.iterations)
+            }
+            is SettingsUiEvent.SetAgentStallTimeoutSeconds -> viewModelScope.launch {
+                settingsRepository.setAgentStallTimeoutSeconds(event.seconds)
+            }
+            is SettingsUiEvent.SetSteeringMode -> viewModelScope.launch {
+                settingsRepository.setSteeringMode(event.mode)
+            }
+            is SettingsUiEvent.SetAgentDeferTools -> viewModelScope.launch {
+                settingsRepository.setAgentDeferTools(event.enabled)
+            }
+            is SettingsUiEvent.SetAgentRunTipsEnabled -> viewModelScope.launch {
+                settingsRepository.setAgentRunTipsEnabled(event.enabled)
+            }
+            is SettingsUiEvent.SetAgentAutoContinueQuestions -> viewModelScope.launch {
+                settingsRepository.setAgentAutoContinueQuestions(event.enabled)
+            }
+            is SettingsUiEvent.SetAgentLiveUpdatesEnabled -> viewModelScope.launch {
+                settingsRepository.setAgentLiveUpdatesEnabled(event.enabled)
+            }
+            is SettingsUiEvent.SetAgentResumePrompt -> viewModelScope.launch {
+                settingsRepository.setAgentResumePrompt(event.prompt)
+            }
+            is SettingsUiEvent.SaveReminders -> viewModelScope.launch {
+                settingsRepository.setRemindersJson(SettingsJsonCodecs.encodeReminders(event.reminders))
             }
         }
     }

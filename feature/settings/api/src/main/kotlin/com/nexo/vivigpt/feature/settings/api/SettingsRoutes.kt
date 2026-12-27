@@ -16,3 +16,12 @@ data object MemoryRoute
 
 @Serializable
 data object StatsRoute
+
+@Serializable
+data object AgentBehaviorRoute
+
+@Serializable
+data object StorageRoute
+
+@Serializable
+data object RemindersRoute

@@ -63,6 +63,17 @@ interface SettingsRepository {
     suspend fun setAutoCompactTokens(tokens: Int)
     suspend fun setChatAgentsJson(json: String)
     suspend fun setActiveAgentId(agentId: String)
+    suspend fun setAgentPermissionMode(mode: com.nexo.vivigpt.core.model.AgentPermissionMode)
+    suspend fun setAgentSettingsAccess(access: com.nexo.vivigpt.core.model.AgentSettingsAccess)
+    suspend fun setAgentMaxContextTokens(tokens: Int)
+    suspend fun setAgentMaxIterations(iterations: Int)
+    suspend fun setAgentStallTimeoutSeconds(seconds: Int)
+    suspend fun setAgentDeferTools(enabled: Boolean)
+    suspend fun setAgentRunTipsEnabled(enabled: Boolean)
+    suspend fun setAgentAutoContinueQuestions(enabled: Boolean)
+    suspend fun setAgentLiveUpdatesEnabled(enabled: Boolean)
+    suspend fun setAgentResumePrompt(prompt: String)
+    suspend fun setRemindersJson(json: String)
 }
 
 interface ChatRepository {

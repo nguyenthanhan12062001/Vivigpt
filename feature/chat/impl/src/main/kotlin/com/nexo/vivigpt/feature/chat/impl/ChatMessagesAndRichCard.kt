@@ -405,10 +405,15 @@ internal fun AssistantMessageRow(
         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
         cm.setPrimaryClip(android.content.ClipData.newPlainText("ViviGpt", value))
     }
-    val displayText = rememberPacedResponseText(target = message.text, live = message.isStreaming)
+    val displayText = rememberPacedResponseText(
+        target = message.text,
+        live = message.isStreaming,
+        messageKey = message.id,
+    )
     val parsed = remember(displayText, message.isStreaming) {
         parseRichMessage(displayText, live = message.isStreaming)
     }
+    val richUiState = rememberRichUiInteractionState(message.id)
     val segmentHeadings = remember(parsed.segments) {
         parsed.segments.map { seg ->
             if (seg is RichSegment.Markdown) {
@@ -424,8 +429,8 @@ internal fun AssistantMessageRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (message.isStreaming || message.reasoningDurationMs > 0L || message.citations.isNotEmpty() || message.turnMetrics?.stoppedByUser == true) {
             ChatThinkingAndActivityPill(
@@ -439,6 +444,7 @@ internal fun AssistantMessageRow(
         if (showAnswerCard) {
             val cardColor = if (message.isError) scheme.errorContainer else glass.assistantCardContainer
             val inkColor = if (message.isError) scheme.onErrorContainer else glass.assistantCardContent
+            val showFooter = !message.isStreaming && message.text.isNotBlank()
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(24.dp),
@@ -450,9 +456,14 @@ internal fun AssistantMessageRow(
             ) {
                 Column(
                     modifier = Modifier
-                        .padding(16.dp)
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 14.dp,
+                            bottom = if (showFooter) 2.dp else 14.dp,
+                        )
                         .keepLiveAnswerHeight(live = message.isStreaming, textLength = displayText.length),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (message.isError && !message.isStreaming) {
                         ErrorPausedCardContent(
@@ -508,6 +519,16 @@ internal fun AssistantMessageRow(
                                         inkColor = inkColor,
                                         headerTint = glass.tableHeaderContainer,
                                         onSelectPrompt = onSendFollowUp,
+                                        onOpenUrl = onOpenUrl,
+                                        onCopy = { text ->
+                                            copyPlain(text)
+                                            onCopy(text)
+                                        },
+                                        onOpenCitation = { cit ->
+                                            if (onOpenCitation != null) onOpenCitation(cit)
+                                            else runCatching { uriHandler.openUri(cit.url) }
+                                        },
+                                        interactionState = richUiState,
                                     )
                                 }
                             }
@@ -577,145 +598,158 @@ internal fun AssistantMessageRow(
                         }
                     }
 
-                    if (!message.isStreaming && message.text.isNotBlank()) {
-                        message.turnMetrics?.let { tm ->
-                            if (tm.inputTokens > 0L || tm.outputTokens > 0L) {
-                                val cachedSuffix = if (tm.cachedTokens > 0L) {
-                                    " · " + stringResource(R.string.chat_turn_cached, tm.cachedTokens)
-                                } else ""
-                                val costSuffix = tm.estimatedCostUsd?.takeIf { it > 0.0 }?.let { usd ->
-                                    " · " + stringResource(R.string.chat_turn_cost, ModelPricing.formatUsd(usd))
-                                }.orEmpty()
-                                val offPeakSuffix = if (tm.isDeepSeekOffPeak) " · Off-Peak -50%" else ""
-                                val fallbackSuffix = tm.fallbackModelUsed?.let { " · Fallback: $it" }.orEmpty()
-                                Text(
-                                    text = stringResource(R.string.chat_turn_tokens, tm.inputTokens, tm.outputTokens) +
-                                        cachedSuffix + costSuffix + offPeakSuffix + fallbackSuffix,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = inkColor.copy(alpha = 0.56f),
-                                )
-                            }
-                        }
-                        HorizontalDivider(color = inkColor.copy(alpha = 0.08f))
-                        Row(
+                    if (showFooter) {
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
                         ) {
-                            ActionPillButton(
-                                icon = Icons.Outlined.ContentCopy,
-                                contentDescription = stringResource(R.string.msg_copy),
-                                inkColor = inkColor,
-                                onClick = {
-                                    copyPlain(parsed.cleanMarkdown)
-                                    onCopy(parsed.cleanMarkdown)
-                                },
-                            )
-                            ActionPillButton(
-                                icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
-                                contentDescription = stringResource(
-                                    if (isSpeaking) R.string.msg_stop_reading else R.string.msg_read_aloud,
-                                ),
-                                inkColor = inkColor,
-                                active = isSpeaking,
-                                onClick = { onToggleSpeak(message) },
-                            )
-                            ActionPillButton(
-                                icon = if (message.isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                contentDescription = stringResource(R.string.msg_save_answer),
-                                inkColor = inkColor,
-                                active = message.isSaved,
-                                onClick = { onToggleSave(message) },
-                            )
-
-                            Spacer(Modifier.weight(1f))
-
-                            if (message.versions.size > 1) {
-                                VerticalDivider(modifier = Modifier.height(22.dp), color = inkColor.copy(alpha = 0.14f))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    ActionPillButton(
-                                        icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
-                                        contentDescription = stringResource(R.string.msg_prev_version),
-                                        inkColor = inkColor,
-                                        enabled = !isGenerating && message.activeVersionIndex > 0,
-                                        onClick = { onSwitchVersion(message.id, message.activeVersionIndex - 1) },
-                                    )
+                            message.turnMetrics?.let { tm ->
+                                if (tm.inputTokens > 0L || tm.outputTokens > 0L) {
+                                    val cachedSuffix = if (tm.cachedTokens > 0L) {
+                                        " · " + stringResource(R.string.chat_turn_cached, tm.cachedTokens)
+                                    } else ""
+                                    val costSuffix = tm.estimatedCostUsd?.takeIf { it > 0.0 }?.let { usd ->
+                                        " · " + stringResource(R.string.chat_turn_cost, ModelPricing.formatUsd(usd))
+                                    }.orEmpty()
+                                    val offPeakSuffix = if (tm.isDeepSeekOffPeak) " · Off-Peak -50%" else ""
+                                    val fallbackSuffix = tm.fallbackModelUsed?.let { " · Fallback: $it" }.orEmpty()
                                     Text(
-                                        text = stringResource(
-                                            R.string.msg_version_counter,
-                                            message.activeVersionIndex + 1,
-                                            message.versions.size,
-                                        ),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = inkColor,
-                                        modifier = Modifier.padding(horizontal = 2.dp),
-                                    )
-                                    ActionPillButton(
-                                        icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                        contentDescription = stringResource(R.string.msg_next_version),
-                                        inkColor = inkColor,
-                                        enabled = !isGenerating && message.activeVersionIndex < message.versions.lastIndex,
-                                        onClick = { onSwitchVersion(message.id, message.activeVersionIndex + 1) },
+                                        text = stringResource(R.string.chat_turn_tokens, tm.inputTokens, tm.outputTokens) +
+                                            cachedSuffix + costSuffix + offPeakSuffix + fallbackSuffix,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = inkColor.copy(alpha = 0.48f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(bottom = 5.dp),
                                     )
                                 }
                             }
-
-                            VerticalDivider(modifier = Modifier.height(22.dp), color = inkColor.copy(alpha = 0.14f))
-
-                            ActionPillButton(
-                                icon = Icons.Outlined.SmartToy,
-                                contentDescription = stringResource(R.string.chat_retry_with_title),
-                                inkColor = inkColor,
-                                enabled = !isGenerating,
-                                onClick = { onRetryWithModel(message.id) },
-                            )
-                            ActionPillButton(
-                                icon = Icons.Outlined.Refresh,
-                                contentDescription = stringResource(R.string.msg_regenerate),
-                                inkColor = inkColor,
-                                enabled = !isGenerating,
-                                onClick = { onRegenerate(message.id) },
-                            )
-                            Box {
+                            HorizontalDivider(thickness = 0.5.dp, color = inkColor.copy(alpha = 0.08f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Start,
+                            ) {
                                 ActionPillButton(
-                                    icon = Icons.Filled.MoreVert,
-                                    contentDescription = stringResource(R.string.chat_more_options),
+                                    icon = Icons.Outlined.ContentCopy,
+                                    contentDescription = stringResource(R.string.msg_copy),
+                                    inkColor = inkColor,
+                                    onClick = {
+                                        copyPlain(parsed.cleanMarkdown)
+                                        onCopy(parsed.cleanMarkdown)
+                                    },
+                                )
+                                ActionPillButton(
+                                    icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
+                                    contentDescription = stringResource(
+                                        if (isSpeaking) R.string.msg_stop_reading else R.string.msg_read_aloud,
+                                    ),
+                                    inkColor = inkColor,
+                                    active = isSpeaking,
+                                    onClick = { onToggleSpeak(message) },
+                                )
+                                AnimatedSaveAnswerButton(
+                                    saved = message.isSaved,
+                                    onToggle = { onToggleSave(message) },
+                                )
+
+                                if (message.versions.size > 1) {
+                                    VerticalDivider(
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .height(14.dp),
+                                        color = inkColor.copy(alpha = 0.14f),
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        ActionPillButton(
+                                            icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
+                                            contentDescription = stringResource(R.string.msg_prev_version),
+                                            inkColor = inkColor,
+                                            enabled = !isGenerating && message.activeVersionIndex > 0,
+                                            onClick = { onSwitchVersion(message.id, message.activeVersionIndex - 1) },
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                R.string.msg_version_counter,
+                                                message.activeVersionIndex + 1,
+                                                message.versions.size,
+                                            ),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = inkColor.copy(alpha = 0.72f),
+                                        )
+                                        ActionPillButton(
+                                            icon = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                            contentDescription = stringResource(R.string.msg_next_version),
+                                            inkColor = inkColor,
+                                            enabled = !isGenerating && message.activeVersionIndex < message.versions.lastIndex,
+                                            onClick = { onSwitchVersion(message.id, message.activeVersionIndex + 1) },
+                                        )
+                                    }
+                                }
+
+                                VerticalDivider(
+                                    modifier = Modifier
+                                        .padding(horizontal = 4.dp)
+                                        .height(14.dp),
+                                    color = inkColor.copy(alpha = 0.14f),
+                                )
+
+                                ActionPillButton(
+                                    icon = Icons.Outlined.SmartToy,
+                                    contentDescription = stringResource(R.string.chat_retry_with_title),
                                     inkColor = inkColor,
                                     enabled = !isGenerating,
-                                    onClick = { moreActionsOpen = true },
+                                    onClick = { onRetryWithModel(message.id) },
                                 )
-                                DropdownMenu(
-                                    expanded = moreActionsOpen,
-                                    onDismissRequest = { moreActionsOpen = false },
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.msg_quote_reply)) },
-                                        leadingIcon = { Icon(Icons.Outlined.FormatQuote, contentDescription = null) },
-                                        onClick = {
-                                            moreActionsOpen = false
-                                            onQuote(parsed.cleanMarkdown.take(160))
-                                        },
+                                ActionPillButton(
+                                    icon = Icons.Outlined.Refresh,
+                                    contentDescription = stringResource(R.string.msg_regenerate),
+                                    inkColor = inkColor,
+                                    enabled = !isGenerating,
+                                    onClick = { onRegenerate(message.id) },
+                                )
+                                Box {
+                                    ActionPillButton(
+                                        icon = Icons.Filled.MoreVert,
+                                        contentDescription = stringResource(R.string.chat_more_options),
+                                        inkColor = inkColor,
+                                        enabled = !isGenerating,
+                                        onClick = { moreActionsOpen = true },
                                     )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chat_retry_with_title)) },
-                                        leadingIcon = { Icon(Icons.Outlined.SmartToy, contentDescription = null) },
-                                        onClick = {
-                                            moreActionsOpen = false
-                                            onRetryWithModel(message.id)
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.chat_delete_message), color = scheme.error) },
-                                        leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = scheme.error) },
-                                        onClick = {
-                                            moreActionsOpen = false
-                                            confirmDeleteDialog = true
-                                        },
-                                    )
+                                    DropdownMenu(
+                                        expanded = moreActionsOpen,
+                                        onDismissRequest = { moreActionsOpen = false },
+                                    ) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.msg_quote_reply)) },
+                                            leadingIcon = { Icon(Icons.Outlined.FormatQuote, contentDescription = null) },
+                                            onClick = {
+                                                moreActionsOpen = false
+                                                onQuote(parsed.cleanMarkdown.take(160))
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.chat_retry_with_title)) },
+                                            leadingIcon = { Icon(Icons.Outlined.SmartToy, contentDescription = null) },
+                                            onClick = {
+                                                moreActionsOpen = false
+                                                onRetryWithModel(message.id)
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.chat_delete_message), color = scheme.error) },
+                                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = scheme.error) },
+                                            onClick = {
+                                                moreActionsOpen = false
+                                                confirmDeleteDialog = true
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -768,27 +802,25 @@ private fun ActionPillButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = if (active) ViviViolet.copy(alpha = 0.16f) else inkColor.copy(alpha = 0.06f),
+    Box(
+        contentAlignment = Alignment.Center,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(width = 38.dp, height = 38.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(if (active) ViviViolet.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = when {
-                    !enabled -> inkColor.copy(alpha = 0.3f)
-                    active -> ViviViolet
-                    else -> inkColor.copy(alpha = 0.78f)
-                },
-                modifier = Modifier.size(18.dp),
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = when {
+                !enabled -> inkColor.copy(alpha = 0.28f)
+                active -> ViviViolet
+                else -> inkColor.copy(alpha = 0.62f)
+            },
+            modifier = Modifier.size(16.dp),
+        )
     }
 }
 

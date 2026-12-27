@@ -177,6 +177,14 @@ object DefaultModelCatalog {
             displayName = "Gemini Helium",
             provider = AiProviderKind.GEMINI_BYOK,
             badgeText = "BYOK",
+            supportedThinkingLevels = listOf(
+                ThinkingLevelOption.MINIMAL,
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+                ThinkingLevelOption.XHIGH,
+            ),
+            defaultThinkingLevel = ThinkingLevelOption.HIGH,
             contextLength = 1_000_000,
         ),
         ModelOption(

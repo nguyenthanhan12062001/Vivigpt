@@ -14,17 +14,23 @@ import com.nexo.vivigpt.feature.chat.impl.SavedAnswersScreen
 import com.nexo.vivigpt.feature.localmodel.api.LocalModelsRoute
 import com.nexo.vivigpt.feature.localmodel.impl.LocalModelsScreen
 import com.nexo.vivigpt.feature.localmodel.impl.LocalModelsViewModel
+import com.nexo.vivigpt.feature.settings.api.AgentBehaviorRoute
 import com.nexo.vivigpt.feature.settings.api.AppearanceRoute
 import com.nexo.vivigpt.feature.settings.api.MemoryRoute
 import com.nexo.vivigpt.feature.settings.api.ProvidersRoute
+import com.nexo.vivigpt.feature.settings.api.RemindersRoute
 import com.nexo.vivigpt.feature.settings.api.SettingsHomeRoute
 import com.nexo.vivigpt.feature.settings.api.StatsRoute
+import com.nexo.vivigpt.feature.settings.api.StorageRoute
+import com.nexo.vivigpt.feature.settings.impl.AgentBehaviorScreen
 import com.nexo.vivigpt.feature.settings.impl.AppearanceAndLanguageScreen
 import com.nexo.vivigpt.feature.settings.impl.MemoryScreen
 import com.nexo.vivigpt.feature.settings.impl.ProvidersScreen
+import com.nexo.vivigpt.feature.settings.impl.RemindersScreen
 import com.nexo.vivigpt.feature.settings.impl.SettingsScreen
 import com.nexo.vivigpt.feature.settings.impl.SettingsViewModel
 import com.nexo.vivigpt.feature.settings.impl.StatsScreen
+import com.nexo.vivigpt.feature.settings.impl.StorageScreen
 import com.nexo.vivigpt.feature.web.api.WebVoiceSettingsRoute
 import com.nexo.vivigpt.feature.web.impl.WebAndVoiceSettingsScreen
 import com.nexo.vivigpt.feature.web.impl.WebAndVoiceViewModel
@@ -45,8 +51,8 @@ fun ViviNavHost(
             ChatScreen(
                 viewModel = chatViewModel,
                 onOpenDrawer = onOpenDrawer,
-                onNavigateToLocalModels = { navController.navigate(LocalModelsRoute) },
-                onNavigateToProviders = { navController.navigate(ProvidersRoute) },
+                onNavigateToLocalModels = { navController.navigateSingleTop(LocalModelsRoute) },
+                onNavigateToProviders = { navController.navigateSingleTop(ProvidersRoute) },
             )
         }
 
@@ -92,12 +98,15 @@ fun ViviNavHost(
             SettingsScreen(
                 viewModel = settingsViewModel,
                 onBack = { navController.popBackStack() },
-                onOpenProviders = { navController.navigate(ProvidersRoute) },
-                onOpenWebVoice = { navController.navigate(WebVoiceSettingsRoute) },
-                onOpenAppearance = { navController.navigate(AppearanceRoute) },
-                onOpenMemory = { navController.navigate(MemoryRoute) },
-                onOpenStats = { navController.navigate(StatsRoute) },
-                onOpenLocalModels = { navController.navigate(LocalModelsRoute) },
+                onOpenProviders = { navController.navigateSingleTop(ProvidersRoute) },
+                onOpenWebVoice = { navController.navigateSingleTop(WebVoiceSettingsRoute) },
+                onOpenAppearance = { navController.navigateSingleTop(AppearanceRoute) },
+                onOpenMemory = { navController.navigateSingleTop(MemoryRoute) },
+                onOpenStats = { navController.navigateSingleTop(StatsRoute) },
+                onOpenLocalModels = { navController.navigateSingleTop(LocalModelsRoute) },
+                onOpenAgentBehavior = { navController.navigateSingleTop(AgentBehaviorRoute) },
+                onOpenReminders = { navController.navigateSingleTop(RemindersRoute) },
+                onOpenStorage = { navController.navigateSingleTop(StorageRoute) },
             )
         }
 
@@ -128,5 +137,32 @@ fun ViviNavHost(
                 onBack = { navController.popBackStack() },
             )
         }
+
+        composable<AgentBehaviorRoute> {
+            AgentBehaviorScreen(
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<RemindersRoute> {
+            RemindersScreen(
+                viewModel = settingsViewModel,
+                onBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<StorageRoute> {
+            StorageScreen(
+                webCacheRepository = container.webCacheRepository,
+                onBack = { navController.popBackStack() },
+            )
+        }
+    }
+}
+
+private fun NavHostController.navigateSingleTop(route: Any) {
+    navigate(route) {
+        launchSingleTop = true
     }
 }

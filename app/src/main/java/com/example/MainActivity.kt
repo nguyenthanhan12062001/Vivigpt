@@ -82,7 +82,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Must run before setContent, ViewModels, or any Firebase call.
-        configureAppCheck(this, intent, BuildConfig.DEBUG)
+        if (BuildConfig.ENABLE_FIREBASE_AI_LOGIC) {
+            configureAppCheck(this, intent, BuildConfig.DEBUG)
+        }
         enableEdgeToEdge()
         captureSharedContent(intent)
 
@@ -138,6 +140,13 @@ class MainActivity : AppCompatActivity() {
             val shareToastText = stringResource(R.string.share_to_chat_received)
             var isUnlocked by remember { mutableStateOf(!settings.biometricLockEnabled) }
             var lastBackgroundElapsedMs by remember { mutableStateOf<Long?>(null) }
+
+            androidx.compose.runtime.LaunchedEffect(settings.remindersJson) {
+                val reminders = com.nexo.vivigpt.core.common.SettingsJsonCodecs.decodeReminders(settings.remindersJson)
+                if (reminders.isNotEmpty()) {
+                    com.nexo.vivigpt.core.data.ViviReminderScheduler.syncAll(context.applicationContext, reminders)
+                }
+            }
 
             DisposableEffect(lifecycleOwner, settings.biometricLockEnabled, settings.biometricRelockMinutes) {
                 val observer = LifecycleEventObserver { _, event ->
@@ -325,12 +334,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun captureSharedContent(intent: Intent?) {
-        if (intent?.action != Intent.ACTION_SEND) return
+        val action = intent?.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
         val mimeType = intent.type.orEmpty()
-        val sharedText = if (mimeType.startsWith("text/") || mimeType.isEmpty()) {
-            intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
-        } else {
-            intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        if (action == Intent.ACTION_SEND_MULTIPLE) {
+            val uris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            val firstUri = uris.firstOrNull()
+            if (sharedText.isNotEmpty() || firstUri != null) {
+                sharedPayloadFlow.value = SharedPayload(
+                    text = sharedText,
+                    imageUri = firstUri,
+                    extraImageCount = (uris.size - 1).coerceAtLeast(0),
+                )
+            }
+            return
         }
         val imageUri = if (mimeType.startsWith("image/")) {
             IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
