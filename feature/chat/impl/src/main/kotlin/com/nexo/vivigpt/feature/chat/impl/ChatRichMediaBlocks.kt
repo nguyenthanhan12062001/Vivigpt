@@ -314,7 +314,7 @@ internal fun RichVideoNode(
             ) {
                 if (node.thumbnailUrl.isNotBlank()) {
                     SubcomposeAsyncImage(
-                        model = node.thumbnailUrl,
+                        model = com.nexo.vivigpt.core.common.PublicHttpAddresses.normalizeDisplayImageUrl(node.thumbnailUrl),
                         contentDescription = node.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),

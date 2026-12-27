@@ -37,4 +37,38 @@ object PublicHttpAddresses {
         }
         return Result.success(uri)
     }
+
+    /**
+     * Normalizes HTTP(S) image URLs for native Coil rendering without extra decoders:
+     * converts Wikimedia/Wikipedia `File:` HTML links and raw non-thumbnail `.svg`
+     * assets on `upload.wikimedia.org` to rasterized `Special:FilePath/<name>?width=960`
+     * redirects, and upgrades Wikimedia hosts to HTTPS.
+     */
+    fun normalizeDisplayImageUrl(rawUrl: String): String {
+        val safe = sanitizeHttpUrl(rawUrl) ?: return ""
+        val uri = runCatching { URI(safe) }.getOrNull() ?: return safe
+        val host = uri.host?.lowercase().orEmpty()
+        val rawPath = uri.rawPath.orEmpty()
+        val isWikiSite = host == "commons.wikimedia.org" || host.endsWith(".wikipedia.org") || host.endsWith(".wikimedia.org")
+
+        if (isWikiSite) {
+            val fileMarkerIdx = rawPath.indexOf("/wiki/File:", ignoreCase = true)
+            if (fileMarkerIdx >= 0) {
+                val fileName = rawPath.substring(fileMarkerIdx + "/wiki/File:".length).substringBefore('/')
+                if (fileName.isNotBlank()) {
+                    return "https://commons.wikimedia.org/wiki/Special:FilePath/$fileName?width=960"
+                }
+            }
+            if (host == "upload.wikimedia.org" && rawPath.lowercase().endsWith(".svg") && "/thumb/" !in rawPath.lowercase()) {
+                val fileName = rawPath.substringAfterLast('/')
+                if (fileName.isNotBlank()) {
+                    return "https://commons.wikimedia.org/wiki/Special:FilePath/$fileName?width=960"
+                }
+            }
+            if (uri.scheme?.equals("http", ignoreCase = true) == true) {
+                return "https://" + safe.removePrefix("http://").removePrefix("HTTP://")
+            }
+        }
+        return safe
+    }
 }

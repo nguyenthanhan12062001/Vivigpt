@@ -179,20 +179,35 @@ internal class WebSearchBackends(
         val isVi = Regex("[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", RegexOption.IGNORE_CASE)
             .containsMatchIn(query)
         val lang = if (isVi) "vi" else "en"
-        val url = "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&utf8=&format=json&srlimit=4"
-        val req = Request.Builder().url(url).header("User-Agent", "ViviGPTAndroid/1.0").build()
+        val url = "https://$lang.wikipedia.org/w/api.php?action=query&generator=search&gsrnamespace=0" +
+            "&gsrsearch=$encoded&gsrlimit=4&prop=pageimages|extracts&piprop=thumbnail&pithumbsize=960" +
+            "&exintro=1&explaintext=1&exchars=320&utf8=&format=json"
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "ViviGPTAndroid/1.0 (https://vivigpt.app; contact@vivigpt.app)")
+            .build()
         return client.newCall(req).execute().use { res ->
             if (!res.isSuccessful) return emptyList()
             val body = res.body?.string().orEmpty()
             val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
-            val items = root["query"]?.jsonObject?.get("search")?.jsonArray ?: return emptyList()
-            items.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val snippet = WebPageParsingHelpers.stripHtml(obj["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                val pageUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
-                WebCitation(title = title, url = pageUrl, domain = "$lang.wikipedia.org", snippet = snippet)
-            }
+            val pagesObj = root["query"]?.jsonObject?.get("pages") as? JsonObject ?: return emptyList()
+            pagesObj.values
+                .mapNotNull { it as? JsonObject }
+                .sortedBy { it["index"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: Int.MAX_VALUE }
+                .mapNotNull { obj ->
+                    val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val snippet = WebPageParsingHelpers.stripHtml(obj["extract"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    val thumb = obj["thumbnail"]?.let { it as? JsonObject }?.get("source")?.jsonPrimitive?.contentOrNull
+                        ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty()
+                    val pageUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
+                    WebCitation(
+                        title = title,
+                        url = pageUrl,
+                        domain = "$lang.wikipedia.org",
+                        snippet = snippet,
+                        imageUrl = thumb,
+                    )
+                }
         }
     }
 

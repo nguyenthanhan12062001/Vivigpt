@@ -25,6 +25,7 @@ internal object ChatCommandHelper {
         "price", "pricing", "cost", "compare", "comparison", " vs ", "versus", "best ",
         "benchmark", "spec", "release", "version", "update", "2024", "2025", "2026", "2027",
         "who is", "when did", "how much", "where is", "official",
+        "ảnh", "hình ảnh", "minh họa", "gallery", "image_gallery", "image", "photo", "picture",
     )
     private val SMALL_TALK_REGEX = Regex(
         """^(hi|hello|hey|yo|hí|hí nhô|chào|xin chào|alo|ok|okay|thanks|thank you|cảm ơn|tạm biệt|bye|test|ping)[!.?\s]*$""",
@@ -152,7 +153,7 @@ internal object ChatCommandHelper {
             append("  • Text & Editorial: `heading` {text,level?}, `text` {text,tone?}, `badge` {text,tone}, `caption` {text,align}, `math` {expression,label}, `quote_card` {quote,author?,source?,accent?}, `entity_card` {title,subtitle?,imageUrl?,badges?,facts:[{label,value}],action?}\n")
             append("  • Layout: `box` {children,tone,padding}, `row` {children,gap,scrollable}, `column` {children,gap}, `grid` {columns:1..3,children}, `bento_grid` {title?,items:[{colSpan:1..2,tone?,node}]}, `tabs` {tabs:[{label,children}]}, `stack`, `card`, `carousel`, `popover`, `reveal`, `divider`\n")
             append("  • Charts & Data: `callout` {title,body,tone:info|tip|success|warning|error}, `metrics` {title,items:[{label,value,delta,sparkline?:[numbers]}]}, `table` {title,columns,rows}, `chart` {title,kind:\"bar\"|\"horizontal_bar\"|\"line\"|\"area\"|\"stacked_bar\"|\"radar\"|\"scatter\"|\"heatmap\"|\"composed\"|\"gauge\",unit,caption,showLegend?,minY?,maxY?,gaugeTarget?,lineSeriesIndex?,series:[{name,color?,points:[{label,value}]}],points2d?:[{label,x,y,series?}],heatmapRows?:[{label,cells:[{column,value}]}]}, `pie_chart` {title,donut?,unit,caption,slices:[{label,value,color?}]}, `progress` {label,value,max?,unit?,kind:\"linear\"|\"circular\",indeterminate?,caption?,tone?}\n")
-            append("  • Media: `image` {url(https),alt,caption,aspectRatio?}, `image_gallery`, `video` {url(https),title,thumbnailUrl?,duration?,caption?} (ONLY embed image URLs explicitly present in `[Verified image: ...]` or user/tool data; never guess URLs)\n")
+            append("  • Media: `image` {url(https),alt,caption,aspectRatio?}, `image_gallery`, `video` {url(https),title,thumbnailUrl?,duration?,caption?} (Prefer `[Image URL: ...]` links returned by web search or provided by the user. If the user asks for images/galleries and no search image URL is present, you may still use well-known direct public HTTPS raster image URLs—e.g. PNG/JPG/WebP from Wikimedia Commons/Wikipedia, never HTML `/wiki/File:` pages—and do NOT refuse solely because `[Image URL: ...]` is missing.)\n")
             append("  • Learning, Workflow & Code: `quiz` {id?,title?,questions:[{prompt,options:[strings],correctIndex,explanation?}]}, `flashcard_deck` {id?,title?,cards:[{front,back,hint?}]}, `timeline` {title?,events:[{time,title,detail?,tone?}]}, `checklist` {id?,title?,items:[{id?,label,detail?,checked?}]}, `diff_view` {title?,language?,beforeCode,afterCode}, `steps`, `details`, `choices`, `code_block`, `citation`, `entity_link`, `file_reference`\n")
             append("  • Interactive & Reactive: `button`, `text_input`, `textarea`, `checkbox`, `radio_group`, `select`, `slider`, `date_picker`, `form`, `reactive_calc` {id?,title,inputs:[slider|text_input|checkbox|select],formula,resultLabel,unit?,precision?,children?}\n")
             append("  • Allowed actions ONLY: {type:\"send_prompt\",prompt}, {type:\"submit_form\",formId,promptPrefix?}, {type:\"open_url\",url(https)}, {type:\"copy_text\",text}, {type:\"toggle_state\",targetId}, {type:\"open_citation\",title,url(https),domain?,snippet?}.\n")
@@ -209,7 +210,7 @@ internal object ChatCommandHelper {
                 citations.forEachIndexed { idx, c ->
                     append("[${idx + 1}] ${c.title} (${c.domain}) - ${c.url}\n    ${c.snippet}\n")
                     if (c.imageUrl.isNotBlank()) {
-                        append("    [Verified image: ${c.imageUrl}]\n")
+                        append("    [Image URL: ${c.imageUrl}]\n")
                     }
                 }
             }

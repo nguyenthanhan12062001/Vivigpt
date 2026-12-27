@@ -103,6 +103,7 @@ internal object ChatWebGroundingRunner {
         pushActivity(if (citations.isNotEmpty()) "Found ${citations.size} sources" else "Analyzing...")
 
         var deepReadExcerpts = ""
+        var enrichedCitations = citations
         if (citations.isNotEmpty()) {
             val fetchCount = when (effectiveDepth) {
                 SearchDepth.MAX_RESEARCH -> 4
@@ -117,6 +118,7 @@ internal object ChatWebGroundingRunner {
             )
             pushActivity("Reading $fetchCount sources...")
             val targets = citations.take(fetchCount)
+            val discoveredImages = mutableMapOf<String, String>()
             val excerpts = coroutineScope {
                 targets.mapIndexed { idx, source ->
                     async {
@@ -124,9 +126,19 @@ internal object ChatWebGroundingRunner {
                             webGroundingBridge?.fetchPage(source.url, tavilyExtractKey = tavilyKey)?.getOrNull()
                         }.orEmpty()
                         if (pageText.isBlank()) return@async null
+                        val pageImageUrl = pageText.lineSequence()
+                            .firstOrNull { it.startsWith("Image: ") }
+                            ?.removePrefix("Image: ")
+                            ?.trim()
+                            ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
+                        if (pageImageUrl != null && source.imageUrl.isBlank()) {
+                            synchronized(discoveredImages) {
+                                discoveredImages[source.url] = pageImageUrl
+                            }
+                        }
                         val paragraphs = pageText.split(Regex("\\n{2,}|\\n"))
                             .map { it.trim() }
-                            .filter { it.length > 40 }
+                            .filter { it.length > 40 && !it.startsWith("Image: ") }
                         val passage = if (paragraphs.isNotEmpty()) {
                             SearchPassages.topPassages(prompt, paragraphs, limit = 4)
                                 .joinToString("\n")
@@ -138,6 +150,12 @@ internal object ChatWebGroundingRunner {
                     }
                 }.awaitAll().filterNotNull()
             }
+            if (discoveredImages.isNotEmpty()) {
+                enrichedCitations = citations.map { cit ->
+                    val found = discoveredImages[cit.url]
+                    if (cit.imageUrl.isBlank() && found != null) cit.copy(imageUrl = found) else cit
+                }
+            }
             activitySteps[activitySteps.lastIndex] = activitySteps.last().copy(
                 done = true,
                 detail = "${excerpts.size} pages digested",
@@ -145,7 +163,7 @@ internal object ChatWebGroundingRunner {
             deepReadExcerpts = excerpts.joinToString("\n\n")
         }
         onSearchStateChanged(false)
-        return TurnWebGroundingResult(citations, deepReadExcerpts)
+        return TurnWebGroundingResult(enrichedCitations, deepReadExcerpts)
     }
 
     suspend fun buildRagExcerpts(
