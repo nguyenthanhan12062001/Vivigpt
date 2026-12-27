@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.outlined.BrokenImage
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
@@ -494,13 +496,13 @@ internal fun RichPieChartNode(node: RichNode.PieChart, inkColor: Color) {
         modifier = Modifier
             .fillMaxWidth()
             .testTag("rich_pie_chart_card"),
-        shape = RoundedCornerShape(18.dp),
-        color = inkColor.copy(alpha = 0.04f),
-        border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.12f)),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (node.title.isNotBlank()) {
                 Text(
@@ -510,13 +512,9 @@ internal fun RichPieChartNode(node: RichNode.PieChart, inkColor: Color) {
                     color = inkColor,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
+            val chartCanvas: @Composable () -> Unit = {
                 Box(
-                    modifier = Modifier.size(136.dp),
+                    modifier = Modifier.size(144.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Canvas(
@@ -595,8 +593,10 @@ internal fun RichPieChartNode(node: RichNode.PieChart, inkColor: Color) {
                         }
                     }
                 }
+            }
+            val legendList: @Composable (Modifier) -> Unit = { mod ->
                 Column(
-                    modifier = Modifier.weight(1f),
+                    modifier = mod,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     node.slices.forEachIndexed { idx, slice ->
@@ -606,7 +606,7 @@ internal fun RichPieChartNode(node: RichNode.PieChart, inkColor: Color) {
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { selectedIdx = idx }
-                                .padding(horizontal = 4.dp, vertical = 3.dp),
+                                .padding(horizontal = 4.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
@@ -627,9 +627,30 @@ internal fun RichPieChartNode(node: RichNode.PieChart, inkColor: Color) {
                             Text(
                                 text = "${formatRichNumber(slice.value)}${node.unit} ($pct%)",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = inkColor.copy(alpha = 0.78f),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                }
+            }
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                if (maxWidth < 340.dp) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        chartCanvas()
+                        legendList(Modifier.fillMaxWidth())
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        chartCanvas()
+                        legendList(Modifier.weight(1f))
                     }
                 }
             }
@@ -639,7 +660,7 @@ internal fun RichPieChartNode(node: RichNode.PieChart, inkColor: Color) {
                     .filter { it.isNotBlank() }
                     .joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = inkColor.copy(alpha = 0.65f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -795,58 +816,42 @@ internal fun RichImageGalleryNode(node: RichNode.ImageGallery, inkColor: Color) 
         if (node.title.isNotBlank()) {
             Text(
                 text = node.title,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = inkColor,
             )
         }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .containChatDetailScroll()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            node.items.forEachIndexed { idx, item ->
-                Column(
-                    modifier = Modifier.width(180.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(126.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { viewingIndex = idx },
-                        shape = RoundedCornerShape(14.dp),
-                        color = inkColor.copy(alpha = 0.06f),
+        val items = node.items
+        if (items.size == 1) {
+            val item = items.first()
+            GalleryTile(
+                item = item,
+                inkColor = inkColor,
+                modifier = Modifier.fillMaxWidth(),
+                aspect = 1.6f,
+                onClick = { viewingIndex = 0 },
+            )
+        } else {
+            val rows = remember(items) { items.chunked(2) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                rows.forEachIndexed { rowIdx, rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        SubcomposeAsyncImage(
-                            model = item.url,
-                            contentDescription = item.alt.ifBlank { item.caption },
-                            contentScale = ContentScale.Crop,
-                            loading = {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                                }
-                            },
-                            error = {
-                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = inkColor.copy(alpha = 0.5f))
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
-                    val label = item.caption.ifBlank { item.alt }
-                    if (label.isNotBlank()) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = inkColor.copy(alpha = 0.7f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        rowItems.forEachIndexed { colIdx, item ->
+                            val itemIdx = rowIdx * 2 + colIdx
+                            GalleryTile(
+                                item = item,
+                                inkColor = inkColor,
+                                modifier = Modifier.weight(1f),
+                                aspect = 1.25f,
+                                onClick = { viewingIndex = itemIdx },
+                            )
+                        }
+                        if (rowItems.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
                 }
             }
@@ -858,6 +863,57 @@ internal fun RichImageGalleryNode(node: RichNode.ImageGallery, inkColor: Color) 
             initialIndex = start,
             onDismiss = { viewingIndex = null },
         )
+    }
+}
+
+@Composable
+private fun GalleryTile(
+    item: GalleryImageItem,
+    inkColor: Color,
+    modifier: Modifier,
+    aspect: Float,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(aspect)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onClick),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            SubcomposeAsyncImage(
+                model = item.url,
+                contentDescription = item.alt.ifBlank { item.caption },
+                contentScale = ContentScale.Crop,
+                loading = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                },
+                error = {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = inkColor.copy(alpha = 0.5f))
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        val label = item.caption.ifBlank { item.alt }
+        if (label.isNotBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1020,10 +1076,12 @@ internal fun RichCitationNode(
     inkColor: Color,
     onOpenCitation: (WebCitation) -> Unit,
 ) {
-    Surface(
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(10.dp))
             .clickable {
                 onOpenCitation(
                     WebCitation(
@@ -1033,38 +1091,35 @@ internal fun RichCitationNode(
                         snippet = node.snippet,
                     ),
                 )
-            },
-        shape = RoundedCornerShape(14.dp),
-        color = inkColor.copy(alpha = 0.04f),
-        border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.12f)),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(Icons.Outlined.Link, contentDescription = null, tint = ViviViolet, modifier = Modifier.size(18.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = if (node.index > 0) "[${node.index}] ${node.title}" else node.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = inkColor,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(node.domain, style = MaterialTheme.typography.labelSmall, color = ViviCyan)
-                if (node.snippet.isNotBlank()) {
-                    Text(
-                        text = node.snippet,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = inkColor.copy(alpha = 0.7f),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Icon(Icons.Outlined.Link, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = if (node.index > 0) "[${node.index}] ${node.title}" else node.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = accent,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = listOf(node.domain, node.snippet.takeIf { it.isNotBlank() }).filterNotNull().joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(15.dp),
+        )
     }
 }
 

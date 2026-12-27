@@ -108,18 +108,22 @@ internal fun RichSkeletonCard(
     val transition = rememberInfiniteTransition(label = "genui_skeleton")
     val alpha by transition.animateFloat(
         initialValue = 0.08f,
-        targetValue = 0.22f,
+        targetValue = 0.20f,
         animationSpec = infiniteRepeatable(animation = tween(750), repeatMode = RepeatMode.Reverse),
         label = "skeleton_alpha",
     )
+    val kind = typeHint.trim().lowercase().replace('-', '_')
+    val shimmer = inkColor.copy(alpha = alpha)
+    val shimmerSoft = inkColor.copy(alpha = alpha * 0.72f)
     val label = titleHint.ifBlank { typeHint.ifBlank { "view" } }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("rich_skeleton_card"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, ViviViolet.copy(alpha = 0.22f)),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -127,24 +131,97 @@ internal fun RichSkeletonCard(
         ) {
             Text(
                 text = stringResource(R.string.rich_skeleton_building, label),
-                style = MaterialTheme.typography.labelMedium,
-                color = ViviViolet,
-                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Medium,
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth(0.55f)
-                    .height(14.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(inkColor.copy(alpha = alpha)),
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(84.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(inkColor.copy(alpha = alpha * 0.75f)),
-            )
+            when (kind) {
+                "heading", "title" -> {
+                    Box(Modifier.fillMaxWidth(0.68f).height(24.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                }
+                "metrics", "stats", "kpi" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        repeat(2) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(74.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(shimmerSoft),
+                            )
+                        }
+                    }
+                }
+                "table" -> {
+                    Box(Modifier.fillMaxWidth().height(28.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                    repeat(3) {
+                        Box(Modifier.fillMaxWidth().height(18.dp).clip(RoundedCornerShape(5.dp)).background(shimmerSoft))
+                    }
+                }
+                "chart", "graph", "bar_chart", "horizontal_bar", "line_chart", "area_chart", "stacked_bar" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(88.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        listOf(0.45f, 0.78f, 0.6f, 0.95f, 0.72f).forEach { frac ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height((84f * frac).dp)
+                                    .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+                                    .background(shimmer),
+                            )
+                        }
+                    }
+                }
+                "pie_chart", "pie", "donut" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(92.dp).clip(CircleShape).background(shimmer))
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            repeat(3) { idx ->
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(0.95f - idx * 0.14f)
+                                        .height(14.dp)
+                                        .clip(RoundedCornerShape(5.dp))
+                                        .background(shimmerSoft),
+                                )
+                            }
+                        }
+                    }
+                }
+                "image_gallery", "gallery", "image", "img" -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        repeat(2) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(104.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(shimmerSoft),
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    Box(Modifier.fillMaxWidth(0.55f).height(14.dp).clip(RoundedCornerShape(6.dp)).background(shimmer))
+                    Box(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).background(shimmerSoft))
+                }
+            }
         }
     }
 }
@@ -210,9 +287,9 @@ internal fun RichChartV2Card(
         modifier = Modifier
             .fillMaxWidth()
             .testTag("rich_chart_card"),
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.09f)),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -310,27 +387,6 @@ internal fun RichChartV2Card(
                 }
             }
 
-            if (chart.showLegend && chart.series.size > 1 && chart.kind != "scatter" && chart.kind != "heatmap" && chart.kind != "gauge") {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    chart.series.forEachIndexed { si, s ->
-                        FilterChip(
-                            selected = visibleFlags.getOrElse(si) { true },
-                            onClick = {
-                                val next = visibleFlags.toMutableList()
-                                if (!next[si] || next.count { it } > 1) {
-                                    next[si] = !next[si]
-                                    visibleFlags = next
-                                }
-                            },
-                            label = { Text(s.name) },
-                        )
-                    }
-                }
-            }
-
             if (chart.kind != "gauge") {
                 SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                     SegmentedButton(
@@ -394,11 +450,32 @@ internal fun RichChartV2Card(
                 }
             }
 
+            if (chart.showLegend && chart.series.size > 1 && chart.kind != "scatter" && chart.kind != "heatmap" && chart.kind != "gauge") {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    chart.series.forEachIndexed { si, s ->
+                        FilterChip(
+                            selected = visibleFlags.getOrElse(si) { true },
+                            onClick = {
+                                val next = visibleFlags.toMutableList()
+                                if (!next[si] || next.count { it } > 1) {
+                                    next[si] = !next[si]
+                                    visibleFlags = next
+                                }
+                            },
+                            label = { Text(s.name) },
+                        )
+                    }
+                }
+            }
+
             if (chart.caption.isNotBlank()) {
                 Text(
                     text = chart.caption,
                     style = MaterialTheme.typography.bodySmall,
-                    color = inkColor.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

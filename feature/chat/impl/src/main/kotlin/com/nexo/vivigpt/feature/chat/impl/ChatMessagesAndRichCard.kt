@@ -63,11 +63,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,8 +84,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nexo.vivigpt.core.common.IncrementalRichUiSession
 import com.nexo.vivigpt.core.common.MdBlock
 import com.nexo.vivigpt.core.common.ModelPricing
+import com.nexo.vivigpt.core.common.ParsedRichMessage
 import com.nexo.vivigpt.core.common.RichSegment
 import com.nexo.vivigpt.core.common.UserQuoteFormatter
 import com.nexo.vivigpt.core.common.parseMarkdownBlocks
@@ -95,7 +99,11 @@ import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.TurnActivityStep
 import com.nexo.vivigpt.core.model.WebCitation
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun FindInChatBar(
@@ -402,9 +410,35 @@ internal fun AssistantMessageRow(
         live = message.isStreaming,
         messageKey = message.id,
     )
-    val parsed = remember(displayText, message.isStreaming) {
-        parseRichMessage(displayText, live = message.isStreaming)
+    val richSession = remember(message.id) { IncrementalRichUiSession() }
+    var liveParsed by remember(message.id) {
+        mutableStateOf(
+            if (message.isStreaming && displayText.isNotEmpty()) {
+                parseRichMessage(displayText, live = true, session = richSession)
+            } else {
+                ParsedRichMessage(cleanMarkdown = "", segments = emptyList(), followUps = emptyList())
+            },
+        )
     }
+    LaunchedEffect(message.id, message.isStreaming) {
+        if (!message.isStreaming) return@LaunchedEffect
+        snapshotFlow { displayText }
+            .distinctUntilChanged()
+            .collectLatest { text ->
+                val result = withContext(Dispatchers.Default) {
+                    parseRichMessage(text, live = true, session = richSession)
+                }
+                liveParsed = result
+            }
+    }
+    val finalParsed = remember(message.id, message.isStreaming, displayText) {
+        if (message.isStreaming) {
+            null
+        } else {
+            parseRichMessage(displayText, live = false, session = richSession)
+        }
+    }
+    val parsed = finalParsed ?: liveParsed
     val richUiState = rememberRichUiInteractionState(
         messageKey = message.id,
         persistedJson = initialRichStateJson,
@@ -534,6 +568,8 @@ internal fun AssistantMessageRow(
                                         onPinBlock = onPinBlock,
                                         onOpenCanvas = onOpenCanvas,
                                         interactionState = richUiState,
+                                        blockKey = segment.blockId.ifBlank { "seg_$segIdx" },
+                                        isLive = segment.isLive,
                                     )
                                 }
                                 is RichSegment.UiSkeleton -> {

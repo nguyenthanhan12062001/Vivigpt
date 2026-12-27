@@ -291,4 +291,404 @@ class ViviGenUiUnitTest {
         assertEquals(0.0, ReactiveFormulaEvaluator.evaluate("loan / 0", vars), 0.0001)
         assertEquals(0.0, ReactiveFormulaEvaluator.evaluate("eval(1+1)", vars), 0.0001)
     }
+
+    @Test
+    fun keyedNodesReportRendersAllSupportedComponentsInOrder() {
+        val raw = """
+            ```vivigpt-ui
+            {
+              "nodes": [
+                {"heading": {"text": "Báo cáo phân tích", "level": 1}},
+                {"text": {"text": "Tóm tắt kết quả quý 4.", "tone": "neutral"}},
+                {"badge": {"text": "Đã kiểm chứng", "tone": "success"}},
+                {
+                  "card": {
+                    "title": "Tổng quan",
+                    "subtitle": "Cấu trúc lồng nhau",
+                    "children": [
+                      {
+                        "grid": {
+                          "columns": 2,
+                          "children": [
+                            {"badge": {"text": "Web", "tone": "info"}},
+                            {"badge": {"text": "App", "tone": "warning"}}
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                },
+                {
+                  "metrics": {
+                    "title": "Chỉ số nổi bật",
+                    "items": [
+                      {"label": "Doanh thu", "value": "12 tỷ", "delta": "+18%", "sparkline": [8, 9, 10, 12]},
+                      {"label": "Người dùng", "value": 45000, "delta": "+12%"}
+                    ]
+                  }
+                },
+                {
+                  "table": {
+                    "title": "Bảng chi tiết",
+                    "columns": ["Kênh", "Tỷ trọng", "Doanh thu"],
+                    "rows": [["Web", "60%", 7], ["App", "40%", 5]]
+                  }
+                },
+                {
+                  "chart": {
+                    "title": "Tăng trưởng theo quý",
+                    "kind": "bar",
+                    "unit": "tỷ",
+                    "caption": "Đơn vị: tỷ VND",
+                    "series": [
+                      {"name": "2026", "color": "#4F46E5", "points": [{"label": "Q1", "value": 6}, {"label": "Q2", "value": 9}, {"label": "Q3", "value": 10}, {"label": "Q4", "value": 12}]}
+                    ]
+                  }
+                },
+                {
+                  "pie_chart": {
+                    "title": "Cơ cấu doanh thu",
+                    "unit": "%",
+                    "donut": false,
+                    "slices": [
+                      {"label": "Web", "value": 60, "color": "#06B6D4"},
+                      {"label": "App", "value": 40, "color": "#7C3AED"}
+                    ]
+                  }
+                },
+                {
+                  "image_gallery": {
+                    "title": "Hình minh họa",
+                    "items": [
+                      {"url": "https://example.com/a.png", "alt": "Chart A", "caption": "Q4"},
+                      {"url": "javascript:alert(1)", "alt": "Unsafe"}
+                    ]
+                  }
+                },
+                {
+                  "expandable_list": {
+                    "title": "Câu hỏi thường gặp",
+                    "items": [
+                      {"title": "Nguồn dữ liệu?", "body": "Báo cáo nội bộ quý 4.", "open": true},
+                      {"title": "Chu kỳ cập nhật?", "body": "Hàng tháng."}
+                    ]
+                  }
+                },
+                {
+                  "links": {
+                    "title": "Tài liệu tham khảo",
+                    "items": [
+                      {"title": "Báo cáo gốc", "url": "https://example.com/report", "snippet": "Chi tiết số liệu"},
+                      {"title": "Bad link", "url": "file:///etc/passwd"}
+                    ]
+                  }
+                },
+                {"callout": {"title": "Kết luận", "body": "Tăng trưởng ổn định.", "tone": "success"}},
+                {"divider": {}}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = parseRichMessage(raw, live = false)
+        assertEquals(1, parsed.segments.size)
+        val nodes = (parsed.segments.single() as RichSegment.UiBlock).nodes
+        assertEquals(13, nodes.size)
+
+        val heading = nodes[0] as RichNode.Heading
+        assertEquals("Báo cáo phân tích", heading.text)
+        assertEquals(1, heading.level)
+        assertTrue(nodes[1] is RichNode.RichText)
+        assertTrue(nodes[2] is RichNode.Badge)
+
+        val card = nodes[3] as RichNode.Card
+        val grid = card.children.single() as RichNode.Grid
+        assertEquals(2, grid.columns)
+        assertEquals(2, grid.children.size)
+
+        val metrics = nodes[4] as RichNode.Metrics
+        assertEquals("Chỉ số nổi bật", metrics.title)
+        assertEquals(2, metrics.items.size)
+        assertEquals("45000", metrics.items[1].value)
+        assertEquals(listOf(8.0, 9.0, 10.0, 12.0), metrics.items[0].sparkline)
+
+        val table = nodes[5] as RichNode.Table
+        assertEquals("Bảng chi tiết", table.title)
+        assertEquals(listOf("Kênh", "Tỷ trọng", "Doanh thu"), table.columns)
+        assertEquals(listOf(listOf("Web", "60%", "7"), listOf("App", "40%", "5")), table.rows)
+
+        val chart = nodes[6] as RichNode.Chart
+        assertEquals("bar", chart.kind)
+        assertEquals("tỷ", chart.unit)
+        assertEquals("Đơn vị: tỷ VND", chart.caption)
+        assertEquals(4, chart.series.single().points.size)
+        assertEquals("#4F46E5", chart.series.single().colorHex)
+
+        val pie = nodes[7] as RichNode.PieChart
+        assertFalse(pie.donut)
+        assertEquals("%", pie.unit)
+        assertEquals(2, pie.slices.size)
+        assertEquals(60.0, pie.slices[0].value, 0.001)
+
+        val gallery = nodes[8] as RichNode.ImageGallery
+        assertEquals(1, gallery.items.size)
+
+        val expandable = nodes[9] as RichNode.Card
+        assertEquals("Câu hỏi thường gặp", expandable.title)
+        assertEquals(2, expandable.children.size)
+        assertTrue((expandable.children[0] as RichNode.Details).open)
+
+        val links = nodes[10] as RichNode.Card
+        assertEquals("Tài liệu tham khảo", links.title)
+        assertEquals(1, links.children.size)
+        assertEquals("https://example.com/report", (links.children[0] as RichNode.Citation).url)
+
+        val callout = nodes[11] as RichNode.Callout
+        assertEquals("success", callout.tone)
+        assertTrue(nodes[12] is RichNode.Divider)
+    }
+
+    @Test
+    fun mixedTypeAndKeyedNodesPreserveOrderAndIsolateInvalidEntries() {
+        val raw = """
+            ```vivigpt-ui
+            {
+              "nodes": [
+                {"heading": {"text": "Top", "level": "1"}},
+                {"unknown_component": {"foo": "bar"}},
+                {"metrics": 123},
+                {"heading": {"text": {"badObject": true}}},
+                {"metrics": {"title": "Empty", "items": []}},
+                {"type": "badge", "text": "Middle", "tone": "info"},
+                {"divider": true},
+                {"callout": {"title": "Bottom", "body": "Kept safely", "tone": "warning"}}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = parseRichMessage(raw, live = false)
+        val nodes = (parsed.segments.single() as RichSegment.UiBlock).nodes
+        assertEquals(4, nodes.size)
+        val first = nodes[0] as RichNode.Heading
+        assertEquals("Top", first.text)
+        assertEquals(1, first.level)
+        assertEquals("Middle", (nodes[1] as RichNode.Badge).text)
+        assertTrue(nodes[2] is RichNode.Divider)
+        assertEquals("Bottom", (nodes[3] as RichNode.Callout).title)
+    }
+
+    @Test
+    fun regularJsonCodeBlockAndMalformedUiJsonPreserveOriginalContent() {
+        val raw = """
+            Regular text.
+
+            ```json
+            {"heading": {"text": "Not a Rich UI block", "level": 1}}
+            ```
+
+            ```vivigpt-ui
+            {not valid json at all :::
+            ```
+        """.trimIndent()
+
+        val parsed = parseRichMessage(raw, live = false)
+        assertTrue(parsed.segments.none { it is RichSegment.UiBlock })
+        val md = parsed.segments.filterIsInstance<RichSegment.Markdown>().joinToString("\n") { it.text }
+        assertTrue(md.contains("```json"))
+        assertTrue(md.contains("Not a Rich UI block"))
+        assertTrue(md.contains("not valid json at all"))
+
+        val singleKeyedTopLevel = """
+            ```vivigpt-ui
+            {"metrics": {"title": "KPI", "items": [{"label": "SLA", "value": "99.9%"}]}}
+            ```
+        """.trimIndent()
+        val singleParsed = parseRichMessage(singleKeyedTopLevel, live = false)
+        val singleNode = (singleParsed.segments.single() as RichSegment.UiBlock).nodes.single() as RichNode.Metrics
+        assertEquals("KPI", singleNode.title)
+        assertEquals("99.9%", singleNode.items.single().value)
+
+        val liveKeyed = "```vivigpt-ui\n{\"nodes\":[{\"heading\":{\"text\":\"Half"
+        val skeleton = parseRichMessage(liveKeyed, live = true).segments.single() as RichSegment.UiSkeleton
+        assertEquals("heading", skeleton.typeHint)
+    }
+
+    @Test
+    fun incrementalStreamEmitsNodesBeforeFenceClosesAndNeverRedecodesCompletedNodes() {
+        val fullJson = """
+            ```vivigpt-ui
+            {
+              "nodes": [
+                {"heading": {"text": "Báo cáo \"Q4\" {2026}", "level": 1}},
+                {"metrics": {"title": "Chỉ số", "items": [{"label": "Doanh thu", "value": "12 tỷ", "delta": "+18%"}]}},
+                {"table": {"title": "Kênh bán", "columns": ["Kênh", "Tỷ trọng"], "rows": [["Web", "60%"], ["App", "40%"]]}},
+                {"chart": {"title": "Tăng trưởng", "kind": "bar", "series": [{"name": "2026", "points": [{"label": "Q1", "value": 5}, {"label": "Q2", "value": 8}]}]}},
+                {"pie_chart": {"title": "Cơ cấu", "slices": [{"label": "Web", "value": 60}, {"label": "App", "value": 40}]}},
+                {"callout": {"title": "Kết luận", "body": "Tốt [ổn định] } không lỗi \\u2713", "tone": "success"}}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val session = com.nexo.vivigpt.core.common.IncrementalRichUiSession()
+        val firstNodeOffsetByCount = LinkedHashMap<Int, Int>()
+        var sawPartialBeforeClose = false
+        var sawPendingChartSkeleton = false
+
+        val chunkSize = 7
+        var cursor = 0
+        while (cursor < fullJson.length) {
+            cursor = (cursor + chunkSize).coerceAtMost(fullJson.length)
+            val prefix = fullJson.substring(0, cursor)
+            val isClosed = prefix.trimEnd().endsWith("```")
+            val parsed = parseRichMessage(prefix, live = !isClosed, session = session)
+            val uiBlock = parsed.segments.filterIsInstance<RichSegment.UiBlock>().firstOrNull()
+            val skeleton = parsed.segments.filterIsInstance<RichSegment.UiSkeleton>().firstOrNull()
+            if (uiBlock != null) {
+                if (!isClosed && uiBlock.nodes.isNotEmpty() && uiBlock.nodes.size < 6) {
+                    sawPartialBeforeClose = true
+                }
+                firstNodeOffsetByCount.putIfAbsent(uiBlock.nodes.size, cursor)
+            }
+            if (skeleton != null && skeleton.typeHint == "chart") {
+                sawPendingChartSkeleton = true
+            }
+            // Live cleanMarkdown must never leak raw unfinished JSON fences
+            if (!isClosed) {
+                assertFalse("Raw fence leaked at offset $cursor", parsed.cleanMarkdown.contains("```vivigpt-ui"))
+            }
+        }
+
+        val finalParsed = parseRichMessage(fullJson, live = false, session = session)
+        val finalNodes = (finalParsed.segments.single() as RichSegment.UiBlock).nodes
+        assertEquals(6, finalNodes.size)
+        assertTrue(sawPartialBeforeClose)
+        assertTrue(sawPendingChartSkeleton)
+        assertEquals("Báo cáo \"Q4\" {2026}", (finalNodes[0] as RichNode.Heading).text)
+        assertTrue(finalNodes[1] is RichNode.Metrics)
+        assertTrue(finalNodes[2] is RichNode.Table)
+        assertTrue(finalNodes[3] is RichNode.Chart)
+        assertTrue(finalNodes[4] is RichNode.PieChart)
+        val callout = finalNodes[5] as RichNode.Callout
+        assertEquals("Kết luận", callout.title)
+        assertTrue(callout.body.contains("không lỗi"))
+
+        // Crucial proof: completed nodes were decoded once across dozens of streaming chunks
+        assertEquals(6, session.totalDecodeCount())
+        val firstOffset = firstNodeOffsetByCount[1] ?: fullJson.length
+        assertTrue("First node must appear well before end ($firstOffset / ${fullJson.length})", firstOffset < fullJson.length / 3)
+    }
+
+    @Test
+    fun incrementalStreamHandlesSingleNodeWithItemsAndAbruptEofAndRegularCodeBlocks() {
+        // Single type-based node with top-level "items" must NOT be mistaken for wrapper array
+        val singleMetrics = """
+            ```vivigpt-ui
+            {"type":"metrics","title":"KPI","items":[{"label":"Uptime","value":"99.9%"},{"label":"Latency","value":"42ms"}]}
+            ```
+        """.trimIndent()
+        val s1 = com.nexo.vivigpt.core.common.IncrementalRichUiSession()
+        val mLive = parseRichMessage(singleMetrics.removeSuffix("```"), live = true, session = s1)
+        val mNode = (mLive.segments.filterIsInstance<RichSegment.UiBlock>().single()).nodes.single() as RichNode.Metrics
+        assertEquals(2, mNode.items.size)
+
+        // Abrupt EOF midway through node 2 preserves node 1 cleanly and recovers node 2 if repairable
+        val abrupt = """
+            Intro.
+
+            ```vivigpt-ui
+            {"nodes":[
+              {"heading":{"text":"Đã xong","level":2}},
+              {"callout":{"title":"Đang cắt ngang","body":"Giữ lại phần này","tone":"info"
+        """.trimIndent()
+        val abruptParsed = parseRichMessage(abrupt, live = false, session = com.nexo.vivigpt.core.common.IncrementalRichUiSession())
+        val recovered = abruptParsed.segments.filterIsInstance<RichSegment.UiBlock>().single().nodes
+        assertEquals(2, recovered.size)
+        assertEquals("Đã xong", (recovered[0] as RichNode.Heading).text)
+        assertEquals("Đang cắt ngang", (recovered[1] as RichNode.Callout).title)
+
+        // Completely unrecoverable unclosed UI fence keeps raw text visible instead of dropping it
+        val garbageUnclosed = "Header\n\n```vivigpt-ui\n<<<invalid>>>"
+        val garbageParsed = parseRichMessage(garbageUnclosed, live = false)
+        assertTrue(garbageParsed.segments.none { it is RichSegment.UiBlock })
+        assertTrue(garbageParsed.cleanMarkdown.contains("invalid"))
+
+        // Top-level JSON array format streams incrementally in order
+        val arrayPayload = """
+            ```genui
+            [
+              {"badge":{"text":"One","tone":"info"}},
+              {"badge":{"text":"Two","tone":"success"}}
+            
+        """.trimIndent()
+        val arrSession = com.nexo.vivigpt.core.common.IncrementalRichUiSession()
+        val arrLive = parseRichMessage(arrayPayload, live = true, session = arrSession)
+        val arrNodes = arrLive.segments.filterIsInstance<RichSegment.UiBlock>().single().nodes
+        assertEquals(2, arrNodes.size)
+        assertEquals("One", (arrNodes[0] as RichNode.Badge).text)
+        assertEquals("Two", (arrNodes[1] as RichNode.Badge).text)
+
+        // Regular json code fence is never intercepted
+        val mdCode = "```json\n[{\"heading\":{\"text\":\"Code only\",\"level\":1}}]\n```"
+        assertTrue(parseRichMessage(mdCode, live = false).segments.none { it is RichSegment.UiBlock })
+    }
+
+    @Test
+    fun benchmarkStreamingParseBeforeVsIncrementalSession() {
+        val sb = StringBuilder()
+        sb.append("Báo cáo tổng hợp.\n\n```vivigpt-ui\n{\"nodes\":[\n")
+        sb.append("{\"heading\":{\"text\":\"Tổng quan hiệu suất\",\"level\":1}},\n")
+        sb.append("{\"metrics\":{\"title\":\"KPI chính\",\"items\":[{\"label\":\"DAU\",\"value\":\"125K\",\"delta\":\"+14%\"},{\"label\":\"ARPU\",\"value\":\"$4.2\",\"delta\":\"+6%\"}]}},\n")
+        for (k in 1..6) {
+            sb.append("{\"callout\":{\"title\":\"Nhận xét $k\",\"body\":\"Chi tiết phân tích hiệu suất quý $k với dữ liệu Unicode tiếng Việt đầy đủ.\",\"tone\":\"info\"}},\n")
+        }
+        sb.append("{\"table\":{\"title\":\"So sánh\",\"columns\":[\"Kỳ\",\"A\",\"B\"],\"rows\":[[\"Q1\",10,12],[\"Q2\",14,15],[\"Q3\",18,21]]}},\n")
+        sb.append("{\"chart\":{\"title\":\"Xu hướng\",\"kind\":\"bar\",\"series\":[{\"name\":\"S1\",\"points\":[{\"label\":\"Q1\",\"value\":10},{\"label\":\"Q2\",\"value\":14},{\"label\":\"Q3\",\"value\":18}]}]}},\n")
+        sb.append("{\"pie_chart\":{\"title\":\"Phân bổ\",\"slices\":[{\"label\":\"Mobile\",\"value\":62},{\"label\":\"Web\",\"value\":38}]}}\n")
+        sb.append("]}\n```")
+        val report = sb.toString()
+
+        // Warmup
+        repeat(3) { parseRichMessage(report, live = false) }
+
+        val chunkStep = 24
+        val oldStart = System.nanoTime()
+        var oldFirstNodeOffset = -1
+        var oldCursor = 0
+        while (oldCursor < report.length) {
+            oldCursor = (oldCursor + chunkStep).coerceAtMost(report.length)
+            val prefix = report.substring(0, oldCursor)
+            val closed = prefix.trimEnd().endsWith("```")
+            val parsed = parseRichMessage(prefix, live = !closed)
+            if (oldFirstNodeOffset < 0 && parsed.segments.any { it is RichSegment.UiBlock }) {
+                oldFirstNodeOffset = oldCursor
+            }
+        }
+        val oldMs = (System.nanoTime() - oldStart) / 1_000_000.0
+
+        val session = com.nexo.vivigpt.core.common.IncrementalRichUiSession()
+        val incStart = System.nanoTime()
+        var incFirstNodeOffset = -1
+        var incCursor = 0
+        while (incCursor < report.length) {
+            incCursor = (incCursor + chunkStep).coerceAtMost(report.length)
+            val prefix = report.substring(0, incCursor)
+            val closed = prefix.trimEnd().endsWith("```")
+            val parsed = parseRichMessage(prefix, live = !closed, session = session)
+            if (incFirstNodeOffset < 0 && parsed.segments.any { it is RichSegment.UiBlock }) {
+                incFirstNodeOffset = incCursor
+            }
+        }
+        val incMs = (System.nanoTime() - incStart) / 1_000_000.0
+
+        println(
+            "GENUI_BENCH len=${report.length} step=$chunkStep " +
+                "statelessFirstNodeOffset=$oldFirstNodeOffset statelessTotalMs=${"%.2f".format(oldMs)} " +
+                "incrementalFirstNodeOffset=$incFirstNodeOffset incrementalTotalMs=${"%.2f".format(incMs)} " +
+                "incrementalDecodes=${session.totalDecodeCount()} cacheHits=${session.totalCacheHitCount()}",
+        )
+        assertTrue(incFirstNodeOffset < report.length / 4)
+        assertEquals(11, session.totalDecodeCount())
+    }
 }

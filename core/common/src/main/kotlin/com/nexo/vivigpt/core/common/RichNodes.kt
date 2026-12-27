@@ -470,6 +470,14 @@ fun sanitizeHttpUrl(raw: String): String? {
     return trimmed
 }
 
+internal fun decodeSingleRichNode(jsonText: String, autoKeyPrefix: String = "n0"): RichNode? {
+    val parsed = runCatching { MiniJsonReader(jsonText).parseValue() }.getOrNull()
+        ?: runCatching { MiniJsonReader(repairLenientJson(jsonText)).parseValue() }.getOrNull()
+        ?: return null
+    val map = parsed as? Map<*, *> ?: return null
+    return mapToRichNode(map, depth = 0, autoKeyPrefix = autoKeyPrefix)
+}
+
 internal fun decodeUiBlockNodes(jsonText: String): List<RichNode> {
     val parsed = runCatching { MiniJsonReader(jsonText).parseValue() }.getOrNull()
         ?: runCatching { MiniJsonReader(repairLenientJson(jsonText)).parseValue() }.getOrNull()
@@ -480,9 +488,11 @@ internal fun decodeUiBlockNodes(jsonText: String): List<RichNode> {
             val nodes = parsed["nodes"] as? List<*>
             val children = parsed["children"] as? List<*>
             val hasType = parsed.str("type").isNotBlank()
+            val isKeyed = unwrapKeyedNode(parsed) != null
             when {
                 hasType -> listOf(parsed)
                 nodes != null -> nodes
+                isKeyed -> listOf(parsed)
                 items != null -> items
                 children != null -> children
                 else -> listOf(parsed)
@@ -577,10 +587,152 @@ private fun mergePropsAndData(raw: Map<*, *>): Map<*, *> {
     return merged
 }
 
+/**
+ * Canonical component registry mapping normalized component keys/aliases
+ * (both type-based and keyed-node formats) to their canonical decoder family.
+ * Single source of truth used by both [unwrapKeyedNode] and [IncrementalRichUiStream].
+ */
+internal object RichNodeRegistry {
+    private val keyToCanonical: Map<String, String> = buildMap {
+        fun register(canonical: String, vararg aliases: String) {
+            put(canonical, canonical)
+            aliases.forEach { put(it, canonical) }
+        }
+        register("callout", "note", "alert")
+        register("metrics", "stats", "kpi")
+        register("chart", "graph")
+        register("bar_chart")
+        register("horizontal_bar", "horizontal_bar_chart")
+        register("line_chart")
+        register("area_chart")
+        register("stacked_bar", "stacked_bar_chart")
+        register("radar", "radar_chart", "spider_chart")
+        register("scatter", "scatter_chart", "bubble")
+        register("heatmap", "heatmap_chart")
+        register("composed", "composed_chart")
+        register("gauge", "radial")
+        register("steps")
+        register("checklist", "todo_list")
+        register("details", "accordion")
+        register("expandable_list", "expandable", "collapsible")
+        register("choices", "options")
+        register("table")
+        register("divider", "separator", "hr")
+        register("heading", "title")
+        register("text", "paragraph", "markdown", "rich_text")
+        register("badge", "tag", "pill")
+        register("caption", "footnote", "subtext")
+        register("math", "latex", "tex", "equation")
+        register("box", "container")
+        register("row", "hstack")
+        register("column", "vstack")
+        register("grid")
+        register("stack", "zstack", "overlay")
+        register("card", "panel")
+        register("carousel", "slider_cards")
+        register("popover", "tooltip")
+        register("reveal", "spoiler", "expand")
+        register("pie_chart", "pie", "donut")
+        register("progress", "progress_bar", "meter")
+        register("image", "img")
+        register("image_gallery", "gallery")
+        register("video", "media")
+        register("button", "btn", "cta")
+        register("text_input", "input", "textfield")
+        register("textarea", "multiline_input")
+        register("checkbox", "toggle")
+        register("radio_group", "radio")
+        register("select", "dropdown")
+        register("slider", "range")
+        register("date_picker", "date")
+        register("form")
+        register("code_block", "code")
+        register("citation", "source", "link")
+        register("links", "link_list")
+        register("entity_link", "entity")
+        register("file_reference", "file", "file_ref")
+        register("quiz", "mcq")
+        register("flashcard_deck", "flashcards")
+        register("timeline", "gantt")
+        register("tabs", "segmented_panel")
+        register("diff_view", "diff")
+        register("quote_card", "callout_source")
+        register("bento_grid", "bento")
+        register("entity_card", "place_card", "product_card")
+        register("reactive_calc", "calculator")
+    }
+
+    val supportedKeys: Set<String> get() = keyToCanonical.keys
+
+    fun resolveCanonical(rawType: String): String? {
+        val norm = rawType.trim().lowercase().replace('-', '_')
+        return keyToCanonical[norm]
+    }
+}
+
+private val KNOWN_RICH_NODE_KEYS: Set<String> get() = RichNodeRegistry.supportedKeys
+
+private val LAYOUT_LIST_KEYS: Set<String> = setOf(
+    "box", "container", "row", "hstack", "column", "vstack", "grid",
+    "stack", "zstack", "overlay", "carousel", "slider_cards", "form",
+)
+
+private val DIVIDER_KEYS: Set<String> = setOf("divider", "separator", "hr")
+private val WRAPPER_META_KEYS: Set<String> = setOf("id", "key", "name")
+
+private fun normalizeNodeKey(raw: Any?): String =
+    (raw as? String)?.trim()?.lowercase()?.replace('-', '_').orEmpty()
+
+private fun unwrapKeyedNode(rawMap: Map<*, *>): Pair<String, Map<*, *>>? {
+    if (rawMap.isEmpty()) return null
+    val componentEntries = rawMap.entries.filter { normalizeNodeKey(it.key) in KNOWN_RICH_NODE_KEYS }
+    if (componentEntries.size != 1) return null
+
+    val entry = componentEntries.single()
+    val normKey = normalizeNodeKey(entry.key)
+    val otherKeysValid = rawMap.entries.all {
+        it === entry || normalizeNodeKey(it.key) in WRAPPER_META_KEYS
+    }
+    if (!otherKeysValid) return null
+
+    val payload: Map<*, *> = when (val v = entry.value) {
+        is Map<*, *> -> {
+            if (rawMap.size == 1) {
+                v
+            } else {
+                val merged = LinkedHashMap<Any?, Any?>()
+                rawMap.forEach { (k, mv) ->
+                    if (k != entry.key && mv != null) merged[k] = mv
+                }
+                v.forEach { (k, iv) -> merged[k] = iv }
+                merged
+            }
+        }
+        null, is Boolean -> if (normKey in DIVIDER_KEYS) emptyMap<Any?, Any?>() else return null
+        is List<*> -> {
+            val targetField = if (normKey in LAYOUT_LIST_KEYS) "children" else "items"
+            val wrapped = LinkedHashMap<Any?, Any?>()
+            rawMap.forEach { (k, mv) ->
+                if (k != entry.key && mv != null) wrapped[k] = mv
+            }
+            wrapped[targetField] = v
+            wrapped
+        }
+        else -> return null
+    }
+    return normKey to payload
+}
+
 private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String): RichNode? {
     if (depth > MAX_NESTING_DEPTH) return null
-    val map = mergePropsAndData(rawMap)
-    val type = map.str("type").lowercase().replace('-', '_')
+    val explicitType = rawMap.str("type").lowercase().replace('-', '_')
+    val (type, effectiveRawMap) = if (explicitType.isNotBlank()) {
+        explicitType to rawMap
+    } else {
+        unwrapKeyedNode(rawMap) ?: return null
+    }
+    val canonical = RichNodeRegistry.resolveCanonical(type) ?: return null
+    val map = mergePropsAndData(effectiveRawMap)
     val fallbackId = map.str("id").ifBlank { map.str("name") }.ifBlank { autoKeyPrefix }
 
     fun parseChildren(): List<RichNode> {
@@ -592,7 +744,7 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
         }.take(MAX_CHILDREN_PER_NODE)
     }
 
-    return when (type) {
+    return when (canonical) {
         // --- Existing Core Components ---
         "callout", "note", "alert" -> {
             val body = map.str("body").ifBlank { map.str("text") }
@@ -664,10 +816,43 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
             if (list.isEmpty()) null else RichNode.Checklist(id = fallbackId, title = map.str("title"), items = list)
         }
         "details", "accordion" -> {
-            val title = map.str("title")
-            val body = map.str("body").ifBlank { map.str("text") }
+            val title = map.str("title").ifBlank { map.str("label") }
+            val body = map.str("body").ifBlank { map.str("text") }.ifBlank { map.str("detail") }
             if (title.isBlank() || body.isBlank()) null
             else RichNode.Details(title = title, body = body, open = map.bool("open", false))
+        }
+        "expandable_list", "expandable", "collapsible" -> {
+            val rawItems = (map["items"] as? List<*> ?: map["children"] as? List<*>)
+            if (rawItems != null) {
+                val details = rawItems.mapNotNull { raw ->
+                    val item = raw as? Map<*, *> ?: return@mapNotNull null
+                    val itemTitle = item.str("title").ifBlank { item.str("label") }
+                    val itemBody = item.str("body")
+                        .ifBlank { item.str("text") }
+                        .ifBlank { item.str("detail") }
+                        .ifBlank { item.str("content") }
+                    if (itemTitle.isBlank() || itemBody.isBlank()) null
+                    else RichNode.Details(
+                        title = itemTitle,
+                        body = itemBody,
+                        open = item.bool("open", false),
+                    )
+                }.take(16)
+                if (details.isEmpty()) null
+                else {
+                    val containerTitle = map.str("title")
+                    if (containerTitle.isNotBlank()) {
+                        RichNode.Card(title = containerTitle, children = details)
+                    } else {
+                        RichNode.Column(children = details, gapDp = 6)
+                    }
+                }
+            } else {
+                val title = map.str("title").ifBlank { map.str("label") }
+                val body = map.str("body").ifBlank { map.str("text") }.ifBlank { map.str("content") }
+                if (title.isBlank() || body.isBlank()) null
+                else RichNode.Details(title = title, body = body, open = map.bool("open", false))
+            }
         }
         "choices", "options" -> {
             val list = (map["options"] as? List<*> ?: map["items"] as? List<*>).orEmpty().mapNotNull { raw ->
@@ -684,14 +869,15 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
             if (list.isEmpty()) null else RichNode.Choices(title = map.str("title"), options = list)
         }
         "table" -> {
-            val cols = (map["columns"] as? List<*>).orEmpty().map { it?.toString().orEmpty() }.take(8)
+            val cols = (map["columns"] as? List<*> ?: map["headers"] as? List<*>).orEmpty()
+                .map { scalarToString(it) }.take(8)
             val rows = (map["rows"] as? List<*>).orEmpty().mapNotNull { row ->
-                (row as? List<*>)?.map { it?.toString().orEmpty() }
+                (row as? List<*>)?.map { scalarToString(it) }
             }.take(30)
             if (cols.isEmpty() || rows.isEmpty()) null
             else RichNode.Table(title = map.str("title"), columns = cols, rows = rows)
         }
-        "divider" -> RichNode.Divider
+        "divider", "separator", "hr" -> RichNode.Divider
 
         // --- Text Components ---
         "heading", "title" -> {
@@ -1022,18 +1208,44 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
                 title = map.str("title").ifBlank { map.str("filename") },
             )
         }
-        "citation", "source" -> {
-            val url = sanitizeHttpUrl(map.str("url")) ?: return null
+        "citation", "source", "link" -> {
+            val url = sanitizeHttpUrl(map.str("url").ifBlank { map.str("href") }) ?: return null
             val domain = map.str("domain").ifBlank {
                 runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault(url)
             }
             RichNode.Citation(
-                title = map.str("title").ifBlank { domain },
+                title = map.str("title").ifBlank { map.str("label") }.ifBlank { domain },
                 url = url,
                 domain = domain,
-                snippet = map.str("snippet").ifBlank { map.str("body") },
+                snippet = map.str("snippet").ifBlank { map.str("body") }.ifBlank { map.str("description") },
                 index = map.int("index", 0).coerceAtLeast(0),
             )
+        }
+        "links", "link_list" -> {
+            val rawLinks = (map["items"] as? List<*> ?: map["links"] as? List<*>).orEmpty()
+            val citations = rawLinks.mapNotNullIndexed { idx, raw ->
+                val item = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                val url = sanitizeHttpUrl(item.str("url").ifBlank { item.str("href") }) ?: return@mapNotNullIndexed null
+                val domain = item.str("domain").ifBlank {
+                    runCatching { URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault(url)
+                }
+                RichNode.Citation(
+                    title = item.str("title").ifBlank { item.str("label") }.ifBlank { domain },
+                    url = url,
+                    domain = domain,
+                    snippet = item.str("snippet").ifBlank { item.str("body") }.ifBlank { item.str("description") },
+                    index = item.int("index", idx + 1).coerceAtLeast(0),
+                )
+            }.take(16)
+            if (citations.isEmpty()) null
+            else {
+                val containerTitle = map.str("title")
+                if (containerTitle.isNotBlank()) {
+                    RichNode.Card(title = containerTitle, children = citations)
+                } else {
+                    RichNode.Column(children = citations, gapDp = 6)
+                }
+            }
         }
         "entity_link", "entity" -> {
             val label = map.str("label").ifBlank { map.str("name") }.ifBlank { map.str("title") }
@@ -1498,7 +1710,37 @@ private inline fun <T, R : Any> List<T>.mapNotNullIndexed(transform: (index: Int
     return result
 }
 
-private fun Map<*, *>.str(key: String): String = this[key]?.toString()?.trim().orEmpty()
-private fun Map<*, *>.bool(key: String, default: Boolean): Boolean = (this[key] as? Boolean) ?: default
-private fun Map<*, *>.int(key: String, default: Int): Int = (this[key] as? Number)?.toInt() ?: default
-private fun Map<*, *>.double(key: String, default: Double): Double = (this[key] as? Number)?.toDouble() ?: default
+private fun scalarToString(raw: Any?): String = when (raw) {
+    is String -> raw.trim()
+    is Number -> {
+        val d = raw.toDouble()
+        if (d.isFinite() && d % 1.0 == 0.0 && d in Long.MIN_VALUE.toDouble()..Long.MAX_VALUE.toDouble()) {
+            d.toLong().toString()
+        } else {
+            raw.toString()
+        }
+    }
+    is Boolean -> raw.toString()
+    else -> ""
+}
+
+private fun Map<*, *>.str(key: String): String = scalarToString(this[key])
+private fun Map<*, *>.bool(key: String, default: Boolean): Boolean = when (val v = this[key]) {
+    is Boolean -> v
+    is String -> when (v.trim().lowercase()) {
+        "true" -> true
+        "false" -> false
+        else -> default
+    }
+    else -> default
+}
+private fun Map<*, *>.int(key: String, default: Int): Int = when (val v = this[key]) {
+    is Number -> v.toInt()
+    is String -> v.trim().toDoubleOrNull()?.toInt() ?: default
+    else -> default
+}
+private fun Map<*, *>.double(key: String, default: Double): Double = when (val v = this[key]) {
+    is Number -> v.toDouble()
+    is String -> v.trim().toDoubleOrNull() ?: default
+    else -> default
+}

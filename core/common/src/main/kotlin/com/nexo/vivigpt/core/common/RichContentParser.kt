@@ -13,7 +13,11 @@ data class ParsedRichMessage(
 
 sealed interface RichSegment {
     data class Markdown(val text: String) : RichSegment
-    data class UiBlock(val nodes: List<RichNode>) : RichSegment
+    data class UiBlock(
+        val nodes: List<RichNode>,
+        val blockId: String = "",
+        val isLive: Boolean = false,
+    ) : RichSegment
     data class UiSkeleton(val typeHint: String = "", val titleHint: String = "") : RichSegment
 }
 
@@ -26,14 +30,18 @@ private val ORPHAN_DIVIDER_REGEX = Regex("""^\s*(?:---+|===+|\*\*\*+)\s*$""")
 private val UI_FENCE_OPEN_REGEX = Regex("""^\s*```(?:vivigpt-ui|harness-ui|genui)(?:\s+json)?\s*$""", RegexOption.IGNORE_CASE)
 private val BARE_MD_MARKER = Regex("""(#{1,6}|[-*+_]{1,2}|\d{1,3}[.)]|>|`{1,2}|~{1,2}|:{1,2}|\$)""")
 
-fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {
+fun parseRichMessage(
+    raw: String,
+    live: Boolean = false,
+    session: IncrementalRichUiSession? = null,
+): ParsedRichMessage {
     if (raw.isEmpty()) {
         return ParsedRichMessage(cleanMarkdown = "", segments = emptyList(), followUps = emptyList())
     }
 
     val (withoutFollowUps, followUps) = extractFollowUps(raw, live = live)
     val prepared = if (live) stabilizeLiveTail(withoutFollowUps) else withoutFollowUps
-    val segments = splitRichSegments(prepared, live = live)
+    val segments = splitRichSegments(prepared, live = live, session = session)
     val cleanForCopy = buildString {
         segments.forEachIndexed { idx, seg ->
             if (idx > 0 && seg !is RichSegment.UiSkeleton) append("\n\n")
@@ -53,8 +61,14 @@ fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {
         }
     }.trim()
 
+    val hasOnlyLiveSkeleton = live && segments.isNotEmpty() && segments.all { it is RichSegment.UiSkeleton }
+    val resolvedClean = when {
+        cleanForCopy.isNotBlank() -> cleanForCopy
+        hasOnlyLiveSkeleton -> ""
+        else -> withoutFollowUps.trim()
+    }
     return ParsedRichMessage(
-        cleanMarkdown = cleanForCopy.ifBlank { withoutFollowUps.trim() },
+        cleanMarkdown = resolvedClean,
         segments = segments,
         followUps = followUps,
     )
@@ -123,9 +137,14 @@ private fun cleanFollowUpSuggestion(raw: String): String {
 }
 
 private val SKELETON_TYPE_REGEX = Regex(""""type"\s*:\s*"([A-Za-z0-9_-]+)""")
+private val SKELETON_KEYED_TYPE_REGEX = Regex("""\{\s*"([A-Za-z0-9_-]+)"\s*:\s*\{""")
 private val SKELETON_TITLE_REGEX = Regex(""""title"\s*:\s*"([^"\\\n]{1,64})""")
 
-private fun splitRichSegments(text: String, live: Boolean): List<RichSegment> {
+private fun splitRichSegments(
+    text: String,
+    live: Boolean,
+    session: IncrementalRichUiSession? = null,
+): List<RichSegment> {
     val lines = text.lines()
     val segments = mutableListOf<RichSegment>()
     val mdBuffer = mutableListOf<String>()
@@ -140,6 +159,8 @@ private fun splitRichSegments(text: String, live: Boolean): List<RichSegment> {
     while (i < lines.size) {
         val line = lines[i]
         if (UI_FENCE_OPEN_REGEX.matches(line)) {
+            val fenceIndex = i
+            val blockId = "b$fenceIndex"
             val blockLines = mutableListOf<String>()
             var j = i + 1
             var closed = false
@@ -151,28 +172,56 @@ private fun splitRichSegments(text: String, live: Boolean): List<RichSegment> {
                 blockLines += lines[j]
                 j++
             }
+            if (!closed && live && blockLines.isNotEmpty()) {
+                val lastTrimmed = blockLines.last().trim()
+                if (lastTrimmed == "`" || lastTrimmed == "``") {
+                    blockLines.removeAt(blockLines.lastIndex)
+                }
+            }
             val blockBody = blockLines.joinToString("\n")
             if (closed) {
-                val nodes = decodeUiBlockNodes(blockBody)
+                val nodes = session?.streamForFence(fenceIndex)?.finalize(blockBody)
+                    ?: decodeUiBlockNodes(blockBody)
                 if (nodes.isNotEmpty()) {
                     flushMd()
-                    segments += RichSegment.UiBlock(nodes)
+                    segments += RichSegment.UiBlock(nodes = nodes, blockId = blockId, isLive = false)
                     i = j + 1
                     continue
                 }
             } else {
-                flushMd()
                 if (live) {
-                    val typeHint = SKELETON_TYPE_REGEX.find(blockBody)?.groupValues?.getOrNull(1).orEmpty()
-                    val titleHint = SKELETON_TITLE_REGEX.find(blockBody)?.groupValues?.getOrNull(1).orEmpty()
-                    segments += RichSegment.UiSkeleton(typeHint = typeHint, titleHint = titleHint)
-                } else {
-                    val recovered = decodeUiBlockNodes(blockBody)
-                    if (recovered.isNotEmpty()) {
-                        segments += RichSegment.UiBlock(recovered)
+                    flushMd()
+                    val stream = session?.streamForFence(fenceIndex)
+                        ?: IncrementalRichUiStream(blockPrefix = "${blockId}_n")
+                    val readyNodes = stream.update(blockBody)
+                    if (readyNodes.isNotEmpty()) {
+                        segments += RichSegment.UiBlock(nodes = readyNodes, blockId = blockId, isLive = true)
                     }
+                    if (readyNodes.isEmpty() || stream.hasPendingContent) {
+                        val typeHint = stream.pendingTypeHint.ifBlank {
+                            if (readyNodes.isEmpty()) {
+                                SKELETON_TYPE_REGEX.find(blockBody)?.groupValues?.getOrNull(1)
+                                    ?: SKELETON_KEYED_TYPE_REGEX.find(blockBody)?.groupValues?.getOrNull(1).orEmpty()
+                            } else ""
+                        }
+                        val titleHint = stream.pendingTitleHint.ifBlank {
+                            if (readyNodes.isEmpty()) {
+                                SKELETON_TITLE_REGEX.find(blockBody)?.groupValues?.getOrNull(1).orEmpty()
+                            } else ""
+                        }
+                        segments += RichSegment.UiSkeleton(typeHint = typeHint, titleHint = titleHint)
+                    }
+                    break
+                } else {
+                    val recovered = session?.streamForFence(fenceIndex)?.finalize(blockBody)
+                        ?: decodeUiBlockNodes(blockBody)
+                    if (recovered.isNotEmpty()) {
+                        flushMd()
+                        segments += RichSegment.UiBlock(nodes = recovered, blockId = blockId, isLive = false)
+                        break
+                    }
+                    // Unclosed and unrecoverable: fall through so raw lines stay visible in Markdown.
                 }
-                break
             }
         }
         mdBuffer += line
@@ -188,6 +237,7 @@ private fun splitRichSegments(text: String, live: Boolean): List<RichSegment> {
  */
 fun stabilizeLiveTail(tail: String): String {
     if (tail.isEmpty()) return tail
+    if (isInsideOpenFence(tail)) return tail
     val lineStart = tail.lastIndexOf('\n') + 1
     val head = tail.substring(0, lineStart)
     val line = tail.substring(lineStart)
@@ -196,6 +246,29 @@ fun stabilizeLiveTail(tail: String): String {
     if (trimmed.isEmpty() || trimmed.startsWith('|')) return dropHeaderOnlyTable(head)
     if (BARE_MD_MARKER.matches(trimmed)) return head
     return head + closeOpenInlineMarkers(line)
+}
+
+private fun isInsideOpenFence(text: String): Boolean {
+    var openChar: Char? = null
+    var start = 0
+    val len = text.length
+    while (start < len) {
+        val nl = text.indexOf('\n', start).let { if (it < 0) len else it }
+        var p = start
+        while (p < nl && text[p].isWhitespace()) p++
+        if (nl - p >= 3) {
+            val c = text[p]
+            if ((c == '`' || c == '~') && text[p + 1] == c && text[p + 2] == c) {
+                openChar = when (openChar) {
+                    null -> c
+                    c -> null
+                    else -> openChar
+                }
+            }
+        }
+        start = nl + 1
+    }
+    return openChar != null
 }
 
 /**

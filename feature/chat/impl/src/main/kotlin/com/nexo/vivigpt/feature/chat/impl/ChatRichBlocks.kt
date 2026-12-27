@@ -1,6 +1,9 @@
 package com.nexo.vivigpt.feature.chat.impl
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -9,10 +12,14 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -41,7 +48,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,11 +67,13 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nexo.vivigpt.core.common.RichNode
 import com.nexo.vivigpt.core.designsystem.R
@@ -85,6 +97,8 @@ internal fun RichNodeBlock(
     onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
     onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
     interactionState: RichUiInteractionState = rememberRichUiInteractionState("default"),
+    blockKey: String = "default",
+    isLive: Boolean = false,
 ) {
     val callbacks = remember(onSelectPrompt, onOpenUrl, onCopy, onOpenCitation) {
         RichUiActionCallbacks(
@@ -94,17 +108,41 @@ internal fun RichNodeBlock(
             onOpenCitation = onOpenCitation,
         )
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        nodes.forEach { node ->
-            RenderRichNode(
-                node = node,
-                inkColor = inkColor,
-                headerTint = headerTint,
-                state = interactionState,
-                callbacks = callbacks,
-                onPinBlock = onPinBlock,
-                onOpenCanvas = onOpenCanvas,
-            )
+    val seenCount = remember(blockKey) { IntArray(1) { if (isLive) 0 else nodes.size } }
+    val animateFrom = seenCount[0]
+    SideEffect {
+        if (nodes.size > seenCount[0]) {
+            seenCount[0] = nodes.size
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        nodes.forEachIndexed { idx, node ->
+            key("${blockKey}_$idx") {
+                val shouldFadeIn = isLive && idx >= animateFrom
+                val alphaAnim = remember { Animatable(if (shouldFadeIn) 0f else 1f) }
+                LaunchedEffect(Unit) {
+                    if (shouldFadeIn && alphaAnim.value < 1f) {
+                        alphaAnim.animateTo(1f, animationSpec = tween(durationMillis = 150))
+                    }
+                }
+                val topExtra = if (idx > 0 && node is RichNode.Heading && node.level <= 2) 10.dp else 0.dp
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = topExtra)
+                        .graphicsLayer { alpha = alphaAnim.value },
+                ) {
+                    RenderRichNode(
+                        node = node,
+                        inkColor = inkColor,
+                        headerTint = headerTint,
+                        state = interactionState,
+                        callbacks = callbacks,
+                        onPinBlock = onPinBlock,
+                        onOpenCanvas = onOpenCanvas,
+                    )
+                }
+            }
         }
     }
 }
@@ -138,18 +176,23 @@ private fun RenderRichNode(
             titleOverride = node.title.ifBlank { null },
             onPinBlock = onPinBlock,
         )
-        RichNode.Divider -> HorizontalDivider(color = inkColor.copy(alpha = 0.1f))
+        RichNode.Divider -> HorizontalDivider(
+            thickness = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant,
+            modifier = Modifier.padding(vertical = 4.dp),
+        )
 
         // Text
         is RichNode.Heading -> {
-            val style = when (node.level) {
-                1 -> MaterialTheme.typography.titleLarge
-                2 -> MaterialTheme.typography.titleMedium
-                else -> MaterialTheme.typography.titleSmall
+            val (style, weight) = when (node.level) {
+                1 -> MaterialTheme.typography.headlineMedium to FontWeight.Bold
+                2 -> MaterialTheme.typography.headlineSmall to FontWeight.SemiBold
+                3 -> MaterialTheme.typography.titleMedium to FontWeight.SemiBold
+                else -> MaterialTheme.typography.titleSmall to FontWeight.SemiBold
             }
             Text(
                 text = node.text,
-                style = style.copy(fontWeight = FontWeight.Bold),
+                style = style.copy(fontWeight = weight),
                 color = inkColor,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -256,99 +299,130 @@ private fun RichCalloutCard(node: RichNode.Callout, inkColor: Color) {
         "success" -> Color(0xFF10B981) to Icons.Outlined.CheckCircle
         "warning", "warn" -> Color(0xFFF59E0B) to Icons.Outlined.WarningAmber
         "error", "danger" -> scheme.error to Icons.Outlined.ErrorOutline
-        else -> ViviViolet to Icons.Outlined.Info
+        else -> scheme.primary to Icons.Outlined.Info
     }
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = accent.copy(alpha = 0.1f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        shape = RoundedCornerShape(14.dp),
+        color = accent.copy(alpha = 0.08f),
     ) {
         Row(
-            modifier = Modifier.padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
         ) {
-            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (node.title.isNotBlank()) {
-                    Text(
-                        text = node.title,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = inkColor,
-                    )
-                }
-                if (node.body.isNotBlank()) {
-                    Text(
-                        text = node.body,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = inkColor.copy(alpha = 0.88f),
-                    )
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(accent),
+            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.padding(top = 1.dp).size(18.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    if (node.title.isNotBlank()) {
+                        Text(
+                            text = node.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = inkColor,
+                        )
+                    }
+                    if (node.body.isNotBlank()) {
+                        Text(
+                            text = node.body,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = inkColor.copy(alpha = 0.88f),
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RichMetricsRow(node: RichNode.Metrics, inkColor: Color) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (node.title.isNotBlank()) {
             Text(
                 text = node.title,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = inkColor,
             )
         }
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            node.items.forEach { item ->
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.08f)),
-                    modifier = Modifier.widthIn(min = 112.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val cols = if (maxWidth < 260.dp || node.items.size == 1) 1 else 2
+            val rows = remember(node.items, cols) { node.items.chunked(cols) }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                rows.forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Text(
-                            text = item.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = inkColor.copy(alpha = 0.65f),
-                        )
-                        Text(
-                            text = item.value,
-                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = JetBrainsMonoFontFamily),
-                            fontWeight = FontWeight.Bold,
-                            color = inkColor,
-                        )
-                        if (item.delta.isNotBlank()) {
-                            val positive = item.delta.trimStart().startsWith("+")
-                            val badgeColor = if (positive) Color(0xFF10B981) else ViviCyan
-                            Text(
-                                text = item.delta,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                color = badgeColor,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                        rowItems.forEach { item ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = item.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = item.value,
+                                        style = MaterialTheme.typography.headlineSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        fontWeight = FontWeight.Bold,
+                                        color = inkColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (item.delta.isNotBlank()) {
+                                        val positive = item.delta.trimStart().startsWith("+")
+                                        val badgeColor = if (positive) Color(0xFF10B981) else ViviCyan
+                                        Text(
+                                            text = item.delta,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                            color = badgeColor,
+                                            fontWeight = FontWeight.SemiBold,
+                                        )
+                                    }
+                                    if (item.sparkline.size >= 2) {
+                                        MetricSparkline(
+                                            values = item.sparkline,
+                                            color = if (item.delta.trimStart().startsWith("-")) ViviCyan else ViviViolet,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(22.dp)
+                                                .padding(top = 4.dp),
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        if (item.sparkline.size >= 2) {
-                            MetricSparkline(
-                                values = item.sparkline,
-                                color = if (item.delta.trimStart().startsWith("-")) ViviCyan else ViviViolet,
-                                modifier = Modifier
-                                    .width(88.dp)
-                                    .height(22.dp)
-                                    .padding(top = 4.dp),
-                            )
+                        if (rowItems.size < cols) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -452,11 +526,16 @@ private fun RichStepsCard(node: RichNode.Steps, inkColor: Color) {
 @Composable
 private fun RichDetailsCard(node: RichNode.Details, inkColor: Color) {
     var expanded by rememberSaveable(node.title) { mutableStateOf(node.open) }
+    val rotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "details_chevron",
+    )
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.08f)),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
     ) {
         Column {
             Row(
@@ -476,9 +555,10 @@ private fun RichDetailsCard(node: RichNode.Details, inkColor: Color) {
                     modifier = Modifier.weight(1f),
                 )
                 Icon(
-                    imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    imageVector = Icons.Filled.KeyboardArrowDown,
                     contentDescription = null,
                     tint = inkColor.copy(alpha = 0.7f),
+                    modifier = Modifier.graphicsLayer { rotationZ = rotation },
                 )
             }
             AnimatedVisibility(visible = expanded) {
@@ -486,7 +566,7 @@ private fun RichDetailsCard(node: RichNode.Details, inkColor: Color) {
                     text = node.body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = inkColor.copy(alpha = 0.85f),
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                    modifier = Modifier.padding(start = 22.dp, end = 14.dp, bottom = 14.dp),
                 )
             }
         }
