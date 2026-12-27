@@ -1,6 +1,7 @@
 package com.nexo.vivigpt.feature.chat.impl
 
 import com.nexo.vivigpt.core.common.ContextHygiene
+import com.nexo.vivigpt.core.common.ThinkingCapability
 import com.nexo.vivigpt.core.common.ThinkingSpecs
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppSettingsState
@@ -215,21 +216,30 @@ data class ChatUiState(
     val showOfflineWebSearchToggle: Boolean
         get() = settings.activeProvider == AiProviderKind.LOCAL_GGUF && settings.allowWebSearchOnOfflineModels
 
-    val activeModelSupportsThinking: Boolean
+    val activeThinkingCapability: ThinkingCapability
         get() {
-            if (settings.activeModelId == DefaultModelCatalog.AUTO_ROUTER_MODEL_ID) return true
-            return when (settings.activeProvider) {
-                AiProviderKind.GEMINI_BYOK -> {
-                    val targetId = settings.activeModelId.ifBlank { settings.geminiByokModelId }
-                    discoveredGeminiModels.firstOrNull { it.id == targetId }?.supportsThinking
-                        ?: ThinkingSpecs.supportsThinkingConfig(targetId)
-                }
-                AiProviderKind.KILO_GATEWAY -> {
-                    kiloCatalogModels.firstOrNull { it.id == settings.activeModelId }?.supportsThinking ?: false
-                }
-                else -> true
+            val effectiveModelId = when (settings.activeProvider) {
+                AiProviderKind.GEMINI_BYOK -> settings.activeModelId.ifBlank { settings.geminiByokModelId }
+                else -> settings.activeModelId
             }
+            return ThinkingSpecs.resolveCapability(
+                provider = settings.activeProvider,
+                modelId = effectiveModelId,
+                kiloCatalog = kiloCatalogModels,
+                discoveredGeminiModels = discoveredGeminiModels,
+                modelsDevMap = modelsDevMap,
+                localModels = localModels,
+            )
         }
+
+    val activeModelSupportsThinking: Boolean
+        get() = activeThinkingCapability.supportsThinking
+
+    val activeSupportedThinkingLevels: List<ThinkingLevelOption>
+        get() = activeThinkingCapability.supportedLevels
+
+    val effectiveThinkingLevel: ThinkingLevelOption
+        get() = ThinkingSpecs.clampLevel(activeThinkingCapability, settings.thinkingLevel)
 }
 
 sealed interface ChatUiEvent {

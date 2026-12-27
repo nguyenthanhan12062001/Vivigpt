@@ -142,6 +142,7 @@ data class GeminiDiscoveredModel(
     val inputTokenLimit: Int = 1_000_000,
     val outputTokenLimit: Int = 65_536,
     val supportsThinking: Boolean = false,
+    val supportedThinkingLevels: List<ThinkingLevelOption> = emptyList(),
 )
 
 @Serializable
@@ -308,9 +309,14 @@ object DefaultModelCatalog {
         displayName = "Kilo Auto",
         provider = AiProviderKind.KILO_GATEWAY,
         badgeText = "Free",
-        supportsThinking = false,
-        supportedThinkingLevels = emptyList(),
-        defaultThinkingLevel = ThinkingLevelOption.OFF,
+        supportsThinking = true,
+        supportedThinkingLevels = listOf(
+            ThinkingLevelOption.OFF,
+            ThinkingLevelOption.LOW,
+            ThinkingLevelOption.MEDIUM,
+            ThinkingLevelOption.HIGH,
+        ),
+        defaultThinkingLevel = ThinkingLevelOption.LOW,
         supportsImages = false,
         contextLength = 200_000,
     )
@@ -336,7 +342,14 @@ object DefaultModelCatalog {
             isFree = true,
             supportsTools = true,
             supportsVision = false,
-            supportsThinking = false,
+            supportsThinking = true,
+            supportedThinkingLevels = listOf(
+                ThinkingLevelOption.OFF,
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingLevelOption.LOW,
             contextLength = 200_000,
             description = "Kilo automatic free router",
         ),

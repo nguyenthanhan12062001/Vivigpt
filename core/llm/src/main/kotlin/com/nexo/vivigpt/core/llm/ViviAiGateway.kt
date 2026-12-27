@@ -269,6 +269,10 @@ class ViviAiGateway(
         sessionSeed: String,
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
+        val kiloCatalog = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson)
+        val discoveredGemini = SettingsJsonCodecs.decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson)
+        val modelsDevMap = SettingsJsonCodecs.decodeModelsDevMap(settings.modelsDevJson)
+
         when (settings.activeProvider) {
             AiProviderKind.GEMINI_FREE_FIREBASE -> {
                 if (!firebaseBuildEnabled || !settings.firebaseFreeEnabled) {
@@ -295,19 +299,25 @@ class ViviAiGateway(
                     )
                 }
                 val modelId = settings.activeModelId.ifBlank { settings.geminiByokModelId }
-                val discoveredIds = SettingsJsonCodecs
-                    .decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson)
-                    .map { it.id }
+                val cap = ThinkingSpecs.resolveCapability(
+                    provider = AiProviderKind.GEMINI_BYOK,
+                    modelId = modelId,
+                    discoveredGeminiModels = discoveredGemini,
+                    modelsDevMap = modelsDevMap,
+                )
+                val discoveredIds = discoveredGemini.map { it.id }
                 geminiByokGateway.streamGeminiByok(
                     rawApiKey = settings.geminiByokKey,
                     modelId = modelId,
                     history = history,
                     userPrompt = userPrompt,
                     systemInstruction = systemInstruction,
-                    thinkingLevel = settings.thinkingLevel,
+                    thinkingLevel = ThinkingSpecs.clampLevel(cap, settings.thinkingLevel),
                     imageAttachments = imageAttachments,
                     discoveredModelIds = discoveredIds,
                     googleSearchGrounding = settings.geminiSearchGroundingEnabled,
+                    supportedLevels = cap.supportedLevels,
+                    supportsThinkingOverride = cap.supportsThinking,
                     emitEvent = emitEvent,
                 )
             }
@@ -317,6 +327,12 @@ class ViviAiGateway(
                     !it.isAnthropic && it.modelId == settings.activeModelId
                 }
                 val resolvedModelId = custom?.modelId ?: settings.activeModelId.ifBlank { "kilo-auto/free" }
+                val cap = ThinkingSpecs.resolveCapability(
+                    provider = settings.activeProvider,
+                    modelId = resolvedModelId,
+                    kiloCatalog = kiloCatalog,
+                    modelsDevMap = modelsDevMap,
+                )
                 if (custom != null && custom.useResponsesApi) {
                     responsesGateway.streamResponses(
                         baseUrl = custom.baseUrl,
@@ -325,9 +341,11 @@ class ViviAiGateway(
                         history = history,
                         userPrompt = userPrompt,
                         systemInstruction = systemInstruction,
-                        thinkingLevel = settings.thinkingLevel,
+                        thinkingLevel = ThinkingSpecs.clampLevel(cap, settings.thinkingLevel),
                         sessionCacheSeed = sessionSeed,
                         imageAttachments = imageAttachments,
+                        supportedThinkingLevels = cap.supportedLevels,
+                        supportsThinking = cap.supportsThinking,
                         emitEvent = emitEvent,
                     )
                     return
@@ -351,6 +369,8 @@ class ViviAiGateway(
                     freeGateway = settings.activeProvider == AiProviderKind.KILO_GATEWAY,
                     sessionSeed = sessionSeed,
                     imageAttachments = imageAttachments,
+                    kiloCatalog = kiloCatalog,
+                    modelsDevMap = modelsDevMap,
                     emitEvent = emitEvent,
                 )
             }
@@ -363,6 +383,11 @@ class ViviAiGateway(
                         AiGatewayException.ErrorCode.MISSING_BYOK_KEY,
                         "Add an Anthropic-compatible endpoint in Providers first.",
                     )
+                val cap = ThinkingSpecs.resolveCapability(
+                    provider = AiProviderKind.ANTHROPIC_COMPAT,
+                    modelId = custom.modelId,
+                    modelsDevMap = modelsDevMap,
+                )
                 anthropicGateway.streamMessages(
                     baseUrl = custom.baseUrl,
                     apiKey = custom.apiKey,
@@ -370,8 +395,10 @@ class ViviAiGateway(
                     history = history,
                     userPrompt = userPrompt,
                     systemInstruction = systemInstruction,
-                    thinkingLevel = settings.thinkingLevel,
+                    thinkingLevel = ThinkingSpecs.clampLevel(cap, settings.thinkingLevel),
                     imageAttachments = imageAttachments,
+                    supportedThinkingLevels = cap.supportedLevels,
+                    supportsThinking = cap.supportsThinking,
                     emitEvent = emitEvent,
                 )
             }
@@ -677,6 +704,8 @@ class ViviAiGateway(
         freeGateway: Boolean,
         sessionSeed: String,
         imageAttachments: List<PendingAttachment>,
+        kiloCatalog: List<com.nexo.vivigpt.core.model.CatalogModelInfo> = emptyList(),
+        modelsDevMap: Map<String, com.nexo.vivigpt.core.model.CatalogModelInfo> = emptyMap(),
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
         val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
@@ -750,8 +779,22 @@ class ViviAiGateway(
             )
         }
 
-        val reasoningEffort = ThinkingSpecs.openAiReasoningEffort(modelId, thinkingLevel)
-        fun buildPayloadJson(targetModel: String, minimal: Boolean): String = buildJsonObject {
+        fun resolveActiveEffort(targetModel: String, minimal: Boolean): String? {
+            if (isPollinations || minimal) return null
+            val targetCap = ThinkingSpecs.resolveCapability(
+                provider = if (freeGateway) AiProviderKind.KILO_GATEWAY else AiProviderKind.OPENAI_COMPAT,
+                modelId = targetModel,
+                kiloCatalog = kiloCatalog,
+                modelsDevMap = modelsDevMap,
+            )
+            return if (targetCap.supportsThinking) {
+                ThinkingSpecs.openAiReasoningEffort(targetModel, thinkingLevel, targetCap.supportedLevels)
+            } else {
+                null
+            }
+        }
+
+        fun buildPayloadJson(targetModel: String, minimal: Boolean, effort: String?): String = buildJsonObject {
             put("model", targetModel)
             put("messages", messages)
             put("stream", true)
@@ -759,14 +802,8 @@ class ViviAiGateway(
                 putJsonObject("stream_options") { put("include_usage", true) }
                 put("prompt_cache_key", cacheKey)
                 put("user", cacheKey)
-                val lowerModel = targetModel.lowercase()
-                val supportsReasoningEffortParam = listOf(
-                    "reason", "r1", "thinking", "gpt-5", "gpt-oss", "o1", "o3", "o4",
-                    "gemini", "claude-3-7", "claude-4", "claude-sonnet-4", "claude-opus-4",
-                    "qwen3", "qwq", "deepseek", "kilo", "glm", "kimi",
-                ).any { it in lowerModel }
-                if (reasoningEffort != null && supportsReasoningEffortParam) {
-                    put("reasoning_effort", reasoningEffort)
+                if (effort != null) {
+                    put("reasoning_effort", effort)
                 }
             }
         }.toString()
@@ -787,7 +824,9 @@ class ViviAiGateway(
             currentCoroutineContext().ensureActive()
             val activeKey = if (keys.isEmpty()) null else keys[(attempt - 1) % keys.size]
             val activeIsPollinations = "pollinations.ai" in activeUrl.lowercase()
-            val payloadString = buildPayloadJson(activeModel, minimalPayload || activeIsPollinations)
+            val activeMinimal = minimalPayload || activeIsPollinations
+            val activeEffort = resolveActiveEffort(activeModel, activeMinimal)
+            val payloadString = buildPayloadJson(activeModel, activeMinimal, activeEffort)
             val builder = Request.Builder()
                 .url(activeUrl)
                 .header("Accept", "text/event-stream")
@@ -934,7 +973,7 @@ class ViviAiGateway(
                         val buffer = StringBuilder()
                         val reasoningBuffer = StringBuilder()
                         var usage = UsageExtractionResult()
-                        val firstTokenTimeoutMs = if (reasoningEffort != null) 240_000L else 90_000L
+                        val firstTokenTimeoutMs = if (activeEffort != null) 240_000L else 90_000L
 
                         BufferedReader(bodyStream).use { reader ->
                             while (true) {

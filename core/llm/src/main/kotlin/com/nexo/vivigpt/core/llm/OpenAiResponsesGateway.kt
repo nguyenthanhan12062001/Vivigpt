@@ -54,6 +54,8 @@ internal class OpenAiResponsesGateway(
         thinkingLevel: ThinkingLevelOption,
         sessionCacheSeed: String,
         imageAttachments: List<PendingAttachment> = emptyList(),
+        supportedThinkingLevels: List<ThinkingLevelOption> = emptyList(),
+        supportsThinking: Boolean = true,
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -65,7 +67,11 @@ internal class OpenAiResponsesGateway(
         }
 
         val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
-        val effort = ThinkingSpecs.openAiReasoningEffort(modelId, thinkingLevel)
+        val effort = if (supportsThinking) {
+            ThinkingSpecs.openAiReasoningEffort(modelId, thinkingLevel, supportedThinkingLevels)
+        } else {
+            null
+        }
         val cacheKey = SseStreamHelpers.stablePromptCacheKey(AiProviderKind.OPENAI_COMPAT, sessionCacheSeed)
 
         val payload = buildJsonObject {

@@ -78,7 +78,8 @@ class GeminiByokUnitTest {
                   "displayName": "Gemini 2.5 Pro",
                   "supportedGenerationMethods": ["generateContent", "countTokens"],
                   "inputTokenLimit": 1048576,
-                  "thinking": true
+                  "thinking": true,
+                  "supportedThinkingLevels": ["LOW", "MEDIUM", "HIGH", "XHIGH"]
                 },
                 {
                   "name": "models/embedding-001",
@@ -94,7 +95,45 @@ class GeminiByokUnitTest {
         assertEquals(1, models.size)
         assertEquals("gemini-2.5-pro", models[0].id)
         assertTrue(models[0].supportsThinking)
+        assertEquals(
+            listOf(
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+                ThinkingLevelOption.XHIGH,
+            ),
+            models[0].supportedThinkingLevels,
+        )
         assertEquals("page_2", token)
+    }
+
+    @Test
+    fun buildGenerateContentPayloadClampsAgainstDynamicSupportedLevels() {
+        val clamped = GeminiByokProtocol.buildGenerateContentPayload(
+            modelId = "gemini-3.5-flash",
+            history = emptyList(),
+            userPrompt = "Solve this",
+            systemInstruction = "",
+            thinkingLevel = ThinkingLevelOption.MAX,
+            imageAttachments = emptyList(),
+            includeThinkingConfig = true,
+            includeSystemInstruction = false,
+            supportedLevels = listOf(ThinkingLevelOption.LOW, ThinkingLevelOption.MEDIUM),
+        )
+        assertTrue(clamped.contains("\"thinkingLevel\":\"MEDIUM\""))
+
+        val disabled = GeminiByokProtocol.buildGenerateContentPayload(
+            modelId = "gemini-3.5-flash",
+            history = emptyList(),
+            userPrompt = "Hello",
+            systemInstruction = "",
+            thinkingLevel = ThinkingLevelOption.HIGH,
+            imageAttachments = emptyList(),
+            includeThinkingConfig = false,
+            includeSystemInstruction = false,
+            supportedLevels = emptyList(),
+        )
+        assertFalse(disabled.contains("\"thinkingConfig\""))
     }
 
     @Test

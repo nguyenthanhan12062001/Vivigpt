@@ -30,6 +30,9 @@
     <string name="chat_thinking_low">Thấp</string>
     <string name="chat_thinking_medium">Trung bình</string>
     <string name="chat_thinking_high">Cao</string>
+    <string name="chat_thinking_xhigh">Rất cao</string>
+    <string name="chat_thinking_max">Tối đa</string>
+    <string name="chat_thinking_unsupported">Model này không hỗ trợ chỉnh mức suy luận</string>
     <string name="chat_search_depth">Độ sâu tìm kiếm Web</string>
     <string name="chat_search_depth_off">Tắt</string>
     <string name="chat_search_depth_off_desc">Tắt tìm kiếm · vẫn đọc được liên kết trực tiếp</string>

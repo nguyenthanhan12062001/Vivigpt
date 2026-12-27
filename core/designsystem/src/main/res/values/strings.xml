@@ -30,6 +30,9 @@
     <string name="chat_thinking_low">Low</string>
     <string name="chat_thinking_medium">Medium</string>
     <string name="chat_thinking_high">High</string>
+    <string name="chat_thinking_xhigh">Extra high</string>
+    <string name="chat_thinking_max">Max</string>
+    <string name="chat_thinking_unsupported">This model does not support adjustable reasoning</string>
     <string name="chat_search_depth">Web search depth</string>
     <string name="chat_search_depth_off">Off</string>
     <string name="chat_search_depth_off_desc">Search disabled · links can still be read</string>

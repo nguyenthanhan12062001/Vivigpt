@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -120,6 +121,7 @@ internal fun ViviChatHeader(
     val scheme = MaterialTheme.colorScheme
     val glass = LocalViviGlass.current
     var searchMenuOpen by remember { mutableStateOf(false) }
+    var thinkingMenuOpen by remember { mutableStateOf(false) }
     var moreMenuOpen by remember { mutableStateOf(false) }
 
     val headerContainer by animateColorAsState(
@@ -261,6 +263,22 @@ internal fun ViviChatHeader(
                             onClick = {
                                 moreMenuOpen = false
                                 searchMenuOpen = true
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                val label = if (state.activeModelSupportsThinking) {
+                                    localizedThinkingLabel(state.effectiveThinkingLevel)
+                                } else {
+                                    stringResource(R.string.chat_thinking_off)
+                                }
+                                Text("${stringResource(R.string.chat_thinking_level)}: $label")
+                            },
+                            leadingIcon = { Icon(Icons.Outlined.Psychology, contentDescription = null) },
+                            enabled = state.activeModelSupportsThinking && state.activeSupportedThinkingLevels.isNotEmpty(),
+                            onClick = {
+                                moreMenuOpen = false
+                                thinkingMenuOpen = true
                             },
                         )
                         DropdownMenuItem(
@@ -427,6 +445,25 @@ internal fun ViviChatHeader(
                                 onClick = {
                                     searchMenuOpen = false
                                     onEvent(ChatUiEvent.SetSearchDepth(depth))
+                                },
+                            )
+                        }
+                    }
+                    DropdownMenu(
+                        expanded = thinkingMenuOpen,
+                        onDismissRequest = { thinkingMenuOpen = false },
+                    ) {
+                        state.activeSupportedThinkingLevels.forEach { level ->
+                            DropdownMenuItem(
+                                text = { Text(localizedThinkingLabel(level), style = MaterialTheme.typography.bodyMedium) },
+                                trailingIcon = {
+                                    if (state.effectiveThinkingLevel == level) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, tint = scheme.primary)
+                                    }
+                                },
+                                onClick = {
+                                    thinkingMenuOpen = false
+                                    onEvent(ChatUiEvent.SetThinkingLevel(level))
                                 },
                             )
                         }
@@ -865,14 +902,14 @@ private fun localizedPersonalizeDesc(id: String): String = when (id) {
 }
 
 @Composable
-private fun localizedThinkingLabel(level: ThinkingLevelOption): String = when (level) {
+internal fun localizedThinkingLabel(level: ThinkingLevelOption): String = when (level) {
     ThinkingLevelOption.OFF -> stringResource(R.string.chat_thinking_off)
     ThinkingLevelOption.MINIMAL -> stringResource(R.string.chat_thinking_minimal)
     ThinkingLevelOption.LOW -> stringResource(R.string.chat_thinking_low)
     ThinkingLevelOption.MEDIUM -> stringResource(R.string.chat_thinking_medium)
     ThinkingLevelOption.HIGH -> stringResource(R.string.chat_thinking_high)
-    ThinkingLevelOption.XHIGH -> "XHigh"
-    ThinkingLevelOption.MAX -> "Max"
+    ThinkingLevelOption.XHIGH -> stringResource(R.string.chat_thinking_xhigh)
+    ThinkingLevelOption.MAX -> stringResource(R.string.chat_thinking_max)
 }
 
 @Composable

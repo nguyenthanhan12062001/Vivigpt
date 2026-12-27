@@ -11,6 +11,7 @@ import com.nexo.vivigpt.core.common.ModelPricing
 import com.nexo.vivigpt.core.common.SearchPassages
 import com.nexo.vivigpt.core.common.SettingsJsonCodecs
 import com.nexo.vivigpt.core.common.SmartAutoRouter
+import com.nexo.vivigpt.core.common.ThinkingSpecs
 import com.nexo.vivigpt.core.common.UserQuoteFormatter
 import com.nexo.vivigpt.core.common.stripFollowUpsBlock
 import com.nexo.vivigpt.core.data.ChatRepository
@@ -121,9 +122,11 @@ class ChatViewModel(
                     return@collectLatest
                 }
                 val currentSession = sessions.firstOrNull { it.id == _uiState.value.sessionId }
-                val kiloCatalog = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson)
-                val discoveredGemini = SettingsJsonCodecs.decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson)
                 val modelsDevMap = SettingsJsonCodecs.decodeModelsDevMap(settings.modelsDevJson)
+                val kiloCatalog = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson).map { item ->
+                    ThinkingSpecs.enrichCatalogModel(item, modelsDevMap)
+                }
+                val discoveredGemini = SettingsJsonCodecs.decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson)
                 val visibilityPrefs = SettingsJsonCodecs.decodeModelVisibility(settings.modelVisibilityJson)
                 val chatAgents = SettingsJsonCodecs.decodeChatAgents(settings.chatAgentsJson)
                 _uiState.update { state ->
@@ -502,12 +505,24 @@ class ChatViewModel(
     private fun selectModel(provider: AiProviderKind, modelId: String) {
         if (!firebaseBuildEnabled && provider == AiProviderKind.GEMINI_FREE_FIREBASE) return
         viewModelScope.launch {
+            val state = _uiState.value
+            val cap = ThinkingSpecs.resolveCapability(
+                provider = provider,
+                modelId = modelId,
+                kiloCatalog = state.kiloCatalogModels,
+                discoveredGeminiModels = state.discoveredGeminiModels,
+                modelsDevMap = state.modelsDevMap,
+                localModels = state.localModels,
+            )
             settingsRepository.setActiveModel(provider, modelId)
             if (provider == AiProviderKind.GEMINI_BYOK) {
                 settingsRepository.setGeminiByokModelId(modelId)
             }
+            if (cap.supportsThinking && state.settings.thinkingLevel !in cap.supportedLevels) {
+                settingsRepository.setThinkingLevel(ThinkingSpecs.clampLevel(cap, state.settings.thinkingLevel))
+            }
             val key = "${provider.name}::$modelId"
-            val currentPrefs = _uiState.value.visibilityPrefs
+            val currentPrefs = state.visibilityPrefs
             val nextRecent = (listOf(key) + currentPrefs.recentIds.filterNot { it == key }).take(8)
             settingsRepository.setModelVisibilityJson(
                 SettingsJsonCodecs.encodeModelVisibility(currentPrefs.copy(recentIds = nextRecent)),

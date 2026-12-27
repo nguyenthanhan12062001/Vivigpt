@@ -529,6 +529,7 @@ internal fun ChatComposerDock(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f, fill = false),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -578,6 +579,7 @@ internal fun ChatComposerDock(
                                         fontWeight = if (webActive) FontWeight.SemiBold else FontWeight.Medium,
                                         color = if (webActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
                                         maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -602,9 +604,11 @@ internal fun ChatComposerDock(
                             }
                         }
 
-                        if (state.activeModelSupportsThinking) {
+                        if (state.activeModelSupportsThinking && state.activeSupportedThinkingLevels.isNotEmpty()) {
                             Box {
-                                val thinkActive = state.settings.thinkingLevel != ThinkingLevelOption.OFF
+                                val effectiveLevel = state.effectiveThinkingLevel
+                                val thinkActive = effectiveLevel != ThinkingLevelOption.OFF
+                                val levelText = localizedThinkingLabel(effectiveLevel)
                                 Surface(
                                     shape = RoundedCornerShape(50),
                                     color = if (thinkActive) scheme.primaryContainer.copy(alpha = 0.72f) else scheme.surfaceContainerLow,
@@ -630,11 +634,16 @@ internal fun ChatComposerDock(
                                             modifier = Modifier.size(15.dp),
                                         )
                                         Text(
-                                            text = stringResource(R.string.composer_chip_think),
+                                            text = if (thinkActive) {
+                                                "${stringResource(R.string.composer_chip_think)} · $levelText"
+                                            } else {
+                                                stringResource(R.string.composer_chip_think)
+                                            },
                                             style = MaterialTheme.typography.labelMedium,
                                             fontWeight = if (thinkActive) FontWeight.SemiBold else FontWeight.Medium,
                                             color = if (thinkActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                                             maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
                                         )
                                     }
                                 }
@@ -642,11 +651,11 @@ internal fun ChatComposerDock(
                                     expanded = thinkMenuOpen,
                                     onDismissRequest = { thinkMenuOpen = false },
                                 ) {
-                                    ThinkingLevelOption.entries.forEach { level ->
+                                    state.activeSupportedThinkingLevels.forEach { level ->
                                         DropdownMenuItem(
-                                            text = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                                            text = { Text(localizedThinkingLabel(level)) },
                                             trailingIcon = {
-                                                if (state.settings.thinkingLevel == level) {
+                                                if (effectiveLevel == level) {
                                                     Text("✓", color = scheme.primary, fontWeight = FontWeight.Bold)
                                                 }
                                             },

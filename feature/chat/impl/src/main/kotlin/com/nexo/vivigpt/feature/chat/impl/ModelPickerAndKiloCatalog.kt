@@ -225,8 +225,9 @@ internal fun ModelPickerSheet(
                 )
             }
 
-            if (state.activeModelSupportsThinking) {
-                val levels = ThinkingSpecs.supportedLevelsFor(state.settings.activeModelId)
+            if (state.activeModelSupportsThinking && state.activeSupportedThinkingLevels.isNotEmpty()) {
+                val levels = state.activeSupportedThinkingLevels
+                val effectiveLevel = state.effectiveThinkingLevel
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -241,15 +242,24 @@ internal fun ModelPickerSheet(
                     )
                     levels.forEach { level ->
                         FilterChip(
-                            selected = state.settings.thinkingLevel == level,
+                            selected = effectiveLevel == level,
                             onClick = { onEvent(ChatUiEvent.SetThinkingLevel(level)) },
-                            label = { Text(level.label) },
+                            label = { Text(localizedThinkingLabel(level)) },
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("model_picker_thinking_${level.name.lowercase()}"),
                         )
                     }
                 }
+            } else {
+                Text(
+                    text = "${stringResource(R.string.chat_thinking_level)}: ${stringResource(R.string.chat_thinking_unsupported)}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = scheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp, vertical = 2.dp)
+                        .testTag("model_picker_thinking_unsupported"),
+                )
             }
 
             val mergedByokOptions = remember(

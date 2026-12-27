@@ -71,6 +71,7 @@ object GeminiByokProtocol {
         includeThinkingConfig: Boolean = true,
         includeSystemInstruction: Boolean = true,
         googleSearchGrounding: Boolean = false,
+        supportedLevels: List<ThinkingLevelOption> = emptyList(),
     ): String {
         val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
         val trimmedHistory = cleanHistory
@@ -114,7 +115,7 @@ object GeminiByokProtocol {
         val cleanModelId = normalizeModelId(modelId)
         val allowThinking = includeThinkingConfig && ThinkingSpecs.supportsThinkingConfig(cleanModelId)
         val useLevelApi = ThinkingSpecs.usesGeminiThinkingLevelApi(cleanModelId)
-        val budget = ThinkingSpecs.geminiThinkingBudget(cleanModelId, thinkingLevel)
+        val budget = ThinkingSpecs.geminiThinkingBudget(cleanModelId, thinkingLevel, supportedLevels)
 
         return buildJsonObject {
             val effectiveContents = if (!includeSystemInstruction && systemInstruction.isNotBlank()) {
@@ -158,7 +159,7 @@ object GeminiByokProtocol {
                 putJsonObject("generationConfig") {
                     putJsonObject("thinkingConfig") {
                         if (useLevelApi) {
-                            val levelStr = ThinkingSpecs.geminiApiThinkingLevelString(cleanModelId, thinkingLevel)
+                            val levelStr = ThinkingSpecs.geminiApiThinkingLevelString(cleanModelId, thinkingLevel, supportedLevels)
                             put("thinkingLevel", levelStr)
                             if (levelStr != "MINIMAL") {
                                 put("includeThoughts", true)
@@ -197,6 +198,15 @@ object GeminiByokProtocol {
             val outputLimit = obj["outputTokenLimit"]?.jsonPrimitive?.intOrNull ?: 65_536
             val thinkingFlag = obj["thinking"]?.jsonPrimitive?.booleanOrNull
                 ?: ThinkingSpecs.supportsThinkingConfig(id)
+            val apiThinkingTokens = ((obj["supportedThinkingLevels"] ?: obj["thinkingLevels"]) as? JsonArray)
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                .orEmpty()
+            val parsedLevels = ThinkingSpecs.parseEffortTokens(apiThinkingTokens)
+            val resolvedLevels = when {
+                !thinkingFlag -> emptyList()
+                parsedLevels.isNotEmpty() -> parsedLevels
+                else -> ThinkingSpecs.supportedLevelsFor(id)
+            }
             GeminiDiscoveredModel(
                 id = id,
                 displayName = displayName,
@@ -204,6 +214,7 @@ object GeminiByokProtocol {
                 inputTokenLimit = inputLimit,
                 outputTokenLimit = outputLimit,
                 supportsThinking = thinkingFlag,
+                supportedThinkingLevels = resolvedLevels,
             )
         }
         return discovered to nextPageToken
@@ -466,6 +477,8 @@ internal class GeminiByokGateway(
         imageAttachments: List<PendingAttachment>,
         discoveredModelIds: List<String> = emptyList(),
         googleSearchGrounding: Boolean = false,
+        supportedLevels: List<ThinkingLevelOption> = emptyList(),
+        supportsThinkingOverride: Boolean? = null,
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
         val keys = SseStreamHelpers.parsePooledKeys(rawApiKey)
@@ -479,7 +492,7 @@ internal class GeminiByokGateway(
         val initialModelId = GeminiByokProtocol.normalizeModelId(modelId)
         var activeModelId = initialModelId
         val triedModels = linkedSetOf(initialModelId)
-        var includeThinkingConfig = ThinkingSpecs.supportsThinkingConfig(activeModelId)
+        var includeThinkingConfig = supportsThinkingOverride ?: ThinkingSpecs.supportsThinkingConfig(activeModelId)
         var includeSystemInstruction = true
         var includeSearchTool = googleSearchGrounding
         val maxAttempts = maxOf(1 + LlmRetryPolicy.MAX_STANDARD_RETRIES, keys.size) + 4
@@ -498,6 +511,7 @@ internal class GeminiByokGateway(
                 includeThinkingConfig = includeThinkingConfig,
                 includeSystemInstruction = includeSystemInstruction,
                 googleSearchGrounding = includeSearchTool,
+                supportedLevels = if (activeModelId == initialModelId) supportedLevels else emptyList(),
             )
             val req = Request.Builder()
                 .url("${GeminiByokProtocol.BASE_V1BETA}/models/$activeModelId:streamGenerateContent?alt=sse")

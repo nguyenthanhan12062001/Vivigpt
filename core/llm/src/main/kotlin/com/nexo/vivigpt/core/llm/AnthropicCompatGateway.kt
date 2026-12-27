@@ -55,6 +55,8 @@ internal class AnthropicCompatGateway(
         systemInstruction: String,
         thinkingLevel: ThinkingLevelOption,
         imageAttachments: List<PendingAttachment> = emptyList(),
+        supportedThinkingLevels: List<ThinkingLevelOption> = emptyList(),
+        supportsThinking: Boolean = true,
         emitEvent: suspend (LlmStreamEvent) -> Unit,
     ) {
         val cleanBase = baseUrl.trim().trimEnd('/')
@@ -72,6 +74,8 @@ internal class AnthropicCompatGateway(
             systemInstruction = systemInstruction,
             thinkingLevel = thinkingLevel,
             imageAttachments = imageAttachments,
+            supportedThinkingLevels = supportedThinkingLevels,
+            supportsThinking = supportsThinking,
         )
         val payloadString = payload.toString()
 
@@ -265,11 +269,17 @@ internal class AnthropicCompatGateway(
         systemInstruction: String,
         thinkingLevel: ThinkingLevelOption,
         imageAttachments: List<PendingAttachment> = emptyList(),
+        supportedThinkingLevels: List<ThinkingLevelOption> = emptyList(),
+        supportsThinking: Boolean = true,
     ): JsonObject {
         val cleanHistory = ContextHygiene.apply(CompatHistory.normalize(history)).messages
         val serialized = serializeMessages(cleanHistory, userPrompt, imageAttachments)
         val markedMessages = applyCacheBreakpoints(serialized)
-        val budget = ThinkingSpecs.anthropicBudgetTokens(modelId, thinkingLevel) ?: 0
+        val budget = if (supportsThinking) {
+            ThinkingSpecs.anthropicBudgetTokens(modelId, thinkingLevel, supportedThinkingLevels) ?: 0
+        } else {
+            0
+        }
         return buildJsonObject {
             put("model", modelId)
             put("max_tokens", if (budget > 0) (budget + 4096).coerceAtMost(36_000) else 4096)
