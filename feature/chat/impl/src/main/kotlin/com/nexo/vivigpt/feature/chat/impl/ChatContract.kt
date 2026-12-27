@@ -34,6 +34,14 @@ data class ChatUiState(
     val speakingMessageId: String? = null,
     val isListeningVoice: Boolean = false,
     val isPinned: Boolean = false,
+    val smartQuotaMode: Boolean = true,
+    val compactionSummary: String = "",
+    val sessionInputTokens: Long = 0L,
+    val sessionOutputTokens: Long = 0L,
+    val sessionCachedTokens: Long = 0L,
+    val lastSavedContextTokens: Long = 0L,
+    val compactedTurnCount: Int = 0,
+    val isQuotaSheetOpen: Boolean = false,
 ) {
     val activeModelLabel: String
         get() = when (settings.activeProvider) {
@@ -60,6 +68,16 @@ data class ChatUiState(
 
     val showOfflineWebSearchToggle: Boolean
         get() = settings.activeProvider == AiProviderKind.LOCAL_GGUF || settings.allowWebSearchOnOfflineModels
+
+    val sessionTotalTokens: Long
+        get() = sessionInputTokens + sessionOutputTokens
+
+    val cacheHitPercent: Int
+        get() = if (sessionInputTokens <= 0L || sessionCachedTokens <= 0L) {
+            0
+        } else {
+            ((sessionCachedTokens * 100L) / sessionInputTokens).toInt().coerceIn(0, 100)
+        }
 }
 
 sealed interface ChatUiEvent {
@@ -94,6 +112,9 @@ sealed interface ChatUiEvent {
     data object TogglePinCurrentSession : ChatUiEvent
     data object ArchiveCurrentSession : ChatUiEvent
     data object ClearCurrentSession : ChatUiEvent
+    data class ToggleSmartQuotaMode(val enabled: Boolean) : ChatUiEvent
+    data class SetQuotaSheetOpen(val open: Boolean) : ChatUiEvent
+    data object CompactContextNow : ChatUiEvent
 }
 
 sealed interface ChatEffect {

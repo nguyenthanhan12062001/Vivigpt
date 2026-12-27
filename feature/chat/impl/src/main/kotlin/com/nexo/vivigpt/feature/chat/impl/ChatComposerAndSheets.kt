@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Memory
@@ -76,8 +77,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nexo.vivigpt.core.common.SmartContextBudget
 import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.designsystem.components.ViviDotLoading
+import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
@@ -118,6 +121,8 @@ internal fun ChatComposerDock(
                     QuickSlashCommand.BTW -> onEvent(ChatUiEvent.SetSideQuestionOpen(true))
                     QuickSlashCommand.DEEP -> onEvent(ChatUiEvent.SetSearchDepth(com.nexo.vivigpt.core.model.SearchDepth.DEEP))
                     QuickSlashCommand.IMPROVE -> onEvent(ChatUiEvent.RequestImprovePrompt)
+                    QuickSlashCommand.COMPACT -> onEvent(ChatUiEvent.CompactContextNow)
+                    QuickSlashCommand.QUOTA -> onEvent(ChatUiEvent.SetQuotaSheetOpen(true))
                     QuickSlashCommand.MODELS -> onEvent(ChatUiEvent.SetModelPickerOpen(true))
                     QuickSlashCommand.CLEAR -> onEvent(ChatUiEvent.ClearCurrentSession)
                 }
@@ -161,53 +166,142 @@ internal fun ChatComposerDock(
             }
         }
 
-        if (state.attachedFileNames.isNotEmpty() || !state.quotedSnippet.isNullOrBlank()) {
-            Surface(
+        val showDraftTokens = state.composerText.length > 60
+        if (state.attachedFileNames.isNotEmpty() || !state.quotedSnippet.isNullOrBlank() || showDraftTokens) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 720.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = glass.glassSurface,
-                border = BorderStroke(1.dp, glass.glassBorder),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = state.quotedSnippet ?: state.attachedFileNames.joinToString(", "),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    IconButton(
-                        onClick = {
-                            onEvent(ChatUiEvent.SetQuoteSnippet(null))
-                            state.attachedFileNames.forEach {
-                                onEvent(ChatUiEvent.RemoveAttachmentName(it))
-                            }
-                        },
+                if (!state.quotedSnippet.isNullOrBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = glass.glassSurfaceElevated.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.35f)),
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = stringResource(R.string.nav_back),
-                            modifier = Modifier.size(16.dp),
-                        )
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.FormatQuote,
+                                contentDescription = null,
+                                tint = ViviViolet,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = state.quotedSnippet,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = { onEvent(ChatUiEvent.SetQuoteSnippet(null)) },
+                                modifier = Modifier.size(40.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = stringResource(R.string.nav_back),
+                                    modifier = Modifier.size(15.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+                if (state.attachedFileNames.isNotEmpty() || showDraftTokens) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        state.attachedFileNames.forEach { fileName ->
+                            val isImg = fileName.endsWith(".jpg", true) ||
+                                fileName.endsWith(".jpeg", true) ||
+                                fileName.endsWith(".png", true) ||
+                                fileName.endsWith(".webp", true)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = glass.glassSurfaceElevated,
+                                border = BorderStroke(1.dp, glass.glassBorder),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isImg) Icons.Outlined.Image else Icons.Outlined.Description,
+                                        contentDescription = null,
+                                        tint = ViviCyan,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                    Text(
+                                        text = fileName,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = scheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onEvent(ChatUiEvent.RemoveAttachmentName(fileName)) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = null,
+                                            tint = scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(12.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        if (showDraftTokens) {
+                            val estTokens = SmartContextBudget.estimateTokens(state.composerText)
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = scheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                                border = BorderStroke(1.dp, glass.glassBorder),
+                            ) {
+                                Text(
+                                    text = "~${SmartContextBudget.formatCompactTokens(estTokens)} tok",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = scheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
+        val composerBorderColor by animateColorAsState(
+            targetValue = when {
+                state.isListeningVoice -> scheme.error.copy(alpha = 0.6f)
+                state.composerText.isNotBlank() -> ViviViolet.copy(alpha = 0.45f)
+                else -> glass.glassBorder
+            },
+            label = "composerBorder",
+        )
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 720.dp),
             shape = RoundedCornerShape(28.dp),
             color = glass.glassSurfaceElevated,
-            border = BorderStroke(1.dp, glass.glassBorder),
+            border = BorderStroke(1.dp, composerBorderColor),
         ) {
             Row(
                 modifier = Modifier

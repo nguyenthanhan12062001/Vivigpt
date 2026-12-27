@@ -303,4 +303,27 @@
     <string name="error_missing_byok">Please enter your Gemini API key in Settings → AI Providers first.</string>
     <string name="error_offline_engine_pending">Offline GGUF runtime (llama.cpp) is scheduled for Phase 2. Switch to an Online pathway or import a .gguf file in Offline Models.</string>
     <string name="error_generation_timeout">Request timed out. Please try again or switch model.</string>
+
+    <!-- Smart Quota & Context Optimization -->
+    <string name="quota_saver_title">Smart Quota Saver</string>
+    <string name="quota_saver_desc">Adapts thinking level, trims old history, and uses lean prompts on simple asks to cut token usage.</string>
+    <string name="quota_chip_tokens">%1$s tok</string>
+    <string name="quota_chip_cache">%1$d%% cache</string>
+    <string name="quota_chip_compacted">Compressed</string>
+    <string name="quota_sheet_title">Context &amp; Quota</string>
+    <string name="quota_sheet_input">Input</string>
+    <string name="quota_sheet_output">Output</string>
+    <string name="quota_sheet_cached">Cached</string>
+    <string name="quota_sheet_savings">Estimated saved this session</string>
+    <string name="quota_sheet_summary_title">Active context summary</string>
+    <string name="quota_sheet_compact_btn">Compact context now</string>
+    <string name="quota_sheet_auto_on">Adaptive mode ON</string>
+    <string name="quota_sheet_auto_off">Adaptive mode OFF</string>
+    <string name="quota_menu_compact">Compact context</string>
+    <string name="quota_menu_copy_chat">Copy conversation</string>
+    <string name="quota_chat_copied">Conversation copied</string>
+    <string name="slash_compact_sub">Summarize older turns to save quota</string>
+    <string name="slash_quota_sub">View token usage &amp; context savings</string>
+    <string name="code_copied_short">Copied</string>
+    <string name="code_lines_count">%1$d lines</string>
 </resources>

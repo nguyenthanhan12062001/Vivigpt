@@ -44,6 +44,9 @@ import androidx.compose.material.icons.outlined.Analytics
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataSaverOn
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Forum
 import androidx.compose.material.icons.outlined.Lightbulb
@@ -103,6 +106,7 @@ internal fun ViviChatHeader(
     state: ChatUiState,
     onOpenDrawer: () -> Unit,
     onEvent: (ChatUiEvent) -> Unit,
+    onCopyConversation: () -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     val glass = LocalViviGlass.current
@@ -300,6 +304,32 @@ internal fun ViviChatHeader(
                     onClick = {
                         moreMenuOpen = false
                         onEvent(ChatUiEvent.ToggleFindBar(true))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.quota_sheet_title)) },
+                    leadingIcon = { Icon(Icons.Outlined.DataSaverOn, contentDescription = null) },
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.SetQuotaSheetOpen(true))
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.quota_menu_compact)) },
+                    leadingIcon = { Icon(Icons.Outlined.Compress, contentDescription = null) },
+                    enabled = state.messages.size >= 4 && !state.isGenerating,
+                    onClick = {
+                        moreMenuOpen = false
+                        onEvent(ChatUiEvent.CompactContextNow)
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.quota_menu_copy_chat)) },
+                    leadingIcon = { Icon(Icons.Outlined.ContentCopy, contentDescription = null) },
+                    enabled = state.messages.isNotEmpty(),
+                    onClick = {
+                        moreMenuOpen = false
+                        onCopyConversation()
                     },
                 )
                 if (state.sessionId != null) {

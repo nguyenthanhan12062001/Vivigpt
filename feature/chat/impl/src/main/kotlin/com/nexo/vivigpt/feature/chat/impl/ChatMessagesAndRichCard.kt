@@ -41,6 +41,8 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.Link
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Refresh
@@ -58,7 +60,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -90,6 +94,7 @@ import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
 import com.nexo.vivigpt.core.common.RichSegment
+import com.nexo.vivigpt.core.common.SmartContextBudget
 import com.nexo.vivigpt.core.common.parseRichMessage
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.WebCitation
@@ -194,17 +199,77 @@ internal fun UserMessageRow(
             color = glass.userBubbleContainer,
             border = if (highlighted) BorderStroke(2.dp, scheme.primary) else null,
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
                 if (message.attachments.isNotEmpty()) {
-                    Text(
-                        text = message.attachments.joinToString(" • "),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = glass.userBubbleContent.copy(alpha = 0.78f),
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        message.attachments.forEach { name ->
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = glass.userBubbleContent.copy(alpha = 0.14f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Description,
+                                        contentDescription = null,
+                                        tint = glass.userBubbleContent.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                    Text(
+                                        text = name,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = glass.userBubbleContent.copy(alpha = 0.9f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                val displayUserText = if (!message.quotedText.isNullOrBlank()) {
+                    message.text.lines()
+                        .dropWhile { it.startsWith(">") || it.isBlank() }
+                        .joinToString("\n")
+                        .ifBlank { message.text }
+                } else {
+                    message.text
+                }
+                if (!message.quotedText.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min)
+                            .background(glass.userBubbleContent.copy(alpha = 0.1f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(2.5.dp)
+                                .fillMaxHeight()
+                                .background(glass.userBubbleContent.copy(alpha = 0.7f), RoundedCornerShape(50)),
+                        )
+                        Text(
+                            text = message.quotedText,
+                            style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
+                            color = glass.userBubbleContent.copy(alpha = 0.82f),
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
                 Text(
-                    text = message.text,
+                    text = displayUserText,
                     style = MaterialTheme.typography.bodyLarge,
                     color = glass.userBubbleContent,
                 )
@@ -333,6 +398,27 @@ internal fun AssistantMessageRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val metrics = message.turnMetrics
+                        if (!message.isStreaming && metrics != null && (metrics.inputTokens + metrics.outputTokens) > 0L) {
+                            val totalTurn = SmartContextBudget.formatCompactTokens(metrics.inputTokens + metrics.outputTokens)
+                            val cachedTag = if (metrics.cachedTokens > 0L && metrics.inputTokens > 0L) {
+                                val pct = ((metrics.cachedTokens * 100L) / metrics.inputTokens).coerceIn(0L, 100L)
+                                " · $pct%"
+                            } else {
+                                ""
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = scheme.primaryContainer.copy(alpha = 0.55f),
+                            ) {
+                                Text(
+                                    text = "$totalTurn$cachedTag",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    color = scheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                )
+                            }
+                        }
                         Icon(
                             imageVector = if (reasoningExpanded) {
                                 Icons.Filled.KeyboardArrowUp
@@ -748,10 +834,19 @@ private fun MarkdownResponseBody(
                 }
 
                 is MdBlock.CodeBlock -> {
+                    var justCopied by remember(block.code) { mutableStateOf(false) }
+                    LaunchedEffect(justCopied) {
+                        if (justCopied) {
+                            delay(1_600L)
+                            justCopied = false
+                        }
+                    }
+                    val lineCount = remember(block.code) { block.code.lines().size }
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = Color(0xFF141628),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(
@@ -759,20 +854,54 @@ private fun MarkdownResponseBody(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = block.language.ifBlank { "code" }.uppercase(),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFA7B0D6),
-                                )
-                                IconButton(onClick = { onCopyCode(block.code) }) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.ContentCopy,
-                                        contentDescription = stringResource(R.string.msg_copy),
-                                        tint = Color(0xFFA7B0D6),
-                                        modifier = Modifier.size(16.dp),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = block.language.ifBlank { "code" }.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFFA7B0D6),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.code_lines_count, lineCount),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                        color = Color(0xFF6B7399),
                                     )
                                 }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (justCopied) Color(0xFF22C55E).copy(alpha = 0.2f) else Color.White.copy(alpha = 0.08f),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable {
+                                            onCopyCode(block.code)
+                                            justCopied = true
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (justCopied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                                            contentDescription = stringResource(R.string.msg_copy),
+                                            tint = if (justCopied) Color(0xFF4ADE80) else Color(0xFFA7B0D6),
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        if (justCopied) {
+                                            Text(
+                                                text = stringResource(R.string.code_copied_short),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color(0xFF4ADE80),
+                                            )
+                                        }
+                                    }
+                                }
                             }
+                            Spacer(Modifier.height(6.dp))
                             Text(
                                 text = block.code,
                                 style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),

@@ -32,7 +32,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Compress
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DataSaverOn
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FormatQuote
@@ -403,6 +405,8 @@ internal enum class QuickSlashCommand(val command: String, val icon: ImageVector
     BTW("/btw", Icons.Outlined.Forum),
     DEEP("/deep", Icons.Outlined.TravelExplore),
     IMPROVE("/improve", Icons.Outlined.AutoAwesome),
+    COMPACT("/compact", Icons.Outlined.Compress),
+    QUOTA("/quota", Icons.Outlined.DataSaverOn),
     MODELS("/models", Icons.Outlined.SmartToy),
     CLEAR("/clear", Icons.Outlined.DeleteOutline),
 }
@@ -453,6 +457,8 @@ internal fun ComposerSlashMenu(
                         QuickSlashCommand.BTW -> stringResource(R.string.slash_btw_sub)
                         QuickSlashCommand.DEEP -> stringResource(R.string.slash_deep_sub)
                         QuickSlashCommand.IMPROVE -> stringResource(R.string.slash_improve_sub)
+                        QuickSlashCommand.COMPACT -> stringResource(R.string.slash_compact_sub)
+                        QuickSlashCommand.QUOTA -> stringResource(R.string.slash_quota_sub)
                         QuickSlashCommand.MODELS -> stringResource(R.string.slash_models_sub)
                         QuickSlashCommand.CLEAR -> stringResource(R.string.slash_clear_sub)
                     }

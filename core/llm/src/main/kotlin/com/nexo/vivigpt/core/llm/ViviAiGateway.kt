@@ -12,6 +12,7 @@ import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
+import com.nexo.vivigpt.core.common.SmartContextBudget
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppSettingsState
 import com.nexo.vivigpt.core.model.ChatMessage
@@ -705,7 +706,18 @@ class ViviAiGateway(
         return false
     }
 
-    private fun estimateTokens(text: String): Long = (text.length / 4L).coerceAtLeast(1L)
+    private fun estimateTokens(text: String): Long = SmartContextBudget.estimateTokens(text)
+
+    private fun estimateContextTokens(
+        systemInstruction: String,
+        history: List<ChatMessage>,
+        userPrompt: String,
+    ): Long {
+        val sys = if (systemInstruction.isNotBlank()) estimateTokens(systemInstruction) else 0L
+        val hist = history.filter { !it.isError && it.text.isNotBlank() }.sumOf { estimateTokens(it.text) + 3L }
+        val prompt = estimateTokens(userPrompt) + 3L
+        return (sys + hist + prompt).coerceAtLeast(1L)
+    }
 
     private companion object {
         const val TAG = "ViviAiGateway"

@@ -3,6 +3,10 @@ package com.nexo.vivigpt.feature.chat.impl
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.nexo.vivigpt.core.common.ContextTurn
+import com.nexo.vivigpt.core.common.MemoryCandidate
+import com.nexo.vivigpt.core.common.QueryComplexity
+import com.nexo.vivigpt.core.common.SmartContextBudget
 import com.nexo.vivigpt.core.data.ChatRepository
 import com.nexo.vivigpt.core.data.LocalModelRepository
 import com.nexo.vivigpt.core.data.MemoryRepository
@@ -13,7 +17,9 @@ import com.nexo.vivigpt.core.llm.AiGatewayException
 import com.nexo.vivigpt.core.llm.LlmStreamEvent
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AnswerVersion
+import com.nexo.vivigpt.core.model.AppSettingsState
 import com.nexo.vivigpt.core.model.ChatMessage
+import com.nexo.vivigpt.core.model.ChatTurnMetrics
 import com.nexo.vivigpt.core.model.MessageRole
 import com.nexo.vivigpt.core.model.SearchDepth
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
@@ -157,6 +163,9 @@ class ChatViewModel(
                 generationJob?.cancel()
                 observeSession(null)
             }
+            is ChatUiEvent.ToggleSmartQuotaMode -> _uiState.update { it.copy(smartQuotaMode = event.enabled) }
+            is ChatUiEvent.SetQuotaSheetOpen -> _uiState.update { it.copy(isQuotaSheetOpen = event.open) }
+            ChatUiEvent.CompactContextNow -> compactCurrentContext()
         }
     }
 
@@ -169,6 +178,8 @@ class ChatViewModel(
                 isGenerating = false,
                 isFindBarOpen = false,
                 findQuery = "",
+                lastSavedContextTokens = 0L,
+                compactedTurnCount = 0,
             )
         }
         if (sessionId == null) return
@@ -182,6 +193,11 @@ class ChatViewModel(
     private fun sendPrompt(overrideText: String?) {
         val raw = (overrideText ?: _uiState.value.composerText).trim()
         if (raw.isEmpty() || _uiState.value.isGenerating) return
+        if (raw.equals("/compact", ignoreCase = true)) {
+            _uiState.update { it.copy(composerText = "") }
+            compactCurrentContext()
+            return
+        }
         if (raw.equals("/btw", ignoreCase = true) || raw.startsWith("/btw ", ignoreCase = true)) {
             val inlineQ = raw.removePrefix("/btw").trim()
             _uiState.update {
@@ -306,24 +322,71 @@ class ChatViewModel(
         appendAsNewVersion: Boolean = false,
     ) {
         val startedMs = System.currentTimeMillis()
-        val settings = _uiState.value.settings
-        val systemInstruction = buildSystemInstruction()
+        val state = _uiState.value
+        val complexity = SmartContextBudget.classifyComplexity(prompt)
+        val effectiveSettings = adaptiveSettingsFor(state.settings, complexity, state.smartQuotaMode)
+
+        val compact = SmartContextBudget.compactHistory(
+            turns = history.map {
+                ContextTurn(isUser = it.role == MessageRole.USER, text = it.text, isError = it.isError)
+            },
+            existingSummary = state.compactionSummary,
+            maxRecentTurns = if (state.smartQuotaMode) SmartContextBudget.DEFAULT_MAX_RECENT_TURNS else 16,
+            tokenBudget = if (state.smartQuotaMode) SmartContextBudget.DEFAULT_HISTORY_TOKEN_BUDGET else 5_500L,
+        )
+        if (compact.compactedTurnCount > 0 && compact.summary != state.compactionSummary) {
+            chatRepository.setCompactionSummary(sessionId, compact.summary)
+            _uiState.update {
+                it.copy(
+                    compactionSummary = compact.summary,
+                    compactedTurnCount = compact.compactedTurnCount,
+                    lastSavedContextTokens = compact.estimatedSavedTokens,
+                )
+            }
+        }
+        val compactedHistoryMessages = compact.recentTurns.mapIndexed { idx, turn ->
+            ChatMessage(
+                id = "ctx_$idx",
+                role = if (turn.isUser) MessageRole.USER else MessageRole.ASSISTANT,
+                text = turn.text,
+            )
+        }
+
+        val systemInstruction = buildSystemInstruction(
+            prompt = prompt,
+            complexity = complexity,
+            compactionSummary = compact.summary,
+        )
         val buffer = StringBuilder()
+        val reasoningBuffer = StringBuilder()
 
         try {
             aiGateway.streamChat(
-                history = history,
+                history = compactedHistoryMessages,
                 userPrompt = prompt,
                 systemInstruction = systemInstruction,
-                settings = settings,
+                settings = effectiveSettings,
             ).collect { event ->
                 when (event) {
+                    is LlmStreamEvent.ReasoningDelta -> {
+                        reasoningBuffer.append(event.textChunk)
+                        chatRepository.updateMessage(
+                            sessionId,
+                            assistantMessage.copy(
+                                text = buffer.toString(),
+                                reasoningText = reasoningBuffer.toString(),
+                                isStreaming = true,
+                            ),
+                        )
+                    }
+
                     is LlmStreamEvent.Delta -> {
                         buffer.append(event.textChunk)
                         chatRepository.updateMessage(
                             sessionId,
                             assistantMessage.copy(
                                 text = buffer.toString(),
+                                reasoningText = reasoningBuffer.toString(),
                                 isStreaming = true,
                             ),
                         )
@@ -331,9 +394,11 @@ class ChatViewModel(
 
                     is LlmStreamEvent.Completed -> {
                         val elapsed = (System.currentTimeMillis() - startedMs).coerceAtLeast(300L)
+                        val finalReasoning = event.reasoningText.ifBlank { reasoningBuffer.toString() }
                         val newVersion = AnswerVersion(
                             id = UUID.randomUUID().toString(),
                             text = event.fullText,
+                            reasoningText = finalReasoning,
                             reasoningDurationMs = elapsed,
                             modelDisplayName = event.modelUsed,
                             createdAtMs = System.currentTimeMillis(),
@@ -343,23 +408,41 @@ class ChatViewModel(
                         } else {
                             listOf(newVersion)
                         }
+                        val turnMetrics = ChatTurnMetrics(
+                            inputTokens = event.inputTokens,
+                            outputTokens = event.outputTokens,
+                            cachedTokens = event.cachedTokens,
+                            elapsedMs = elapsed,
+                            modelUsed = event.modelUsed,
+                            provider = effectiveSettings.activeProvider,
+                        )
                         chatRepository.updateMessage(
                             sessionId,
                             assistantMessage.copy(
                                 text = event.fullText,
+                                reasoningText = finalReasoning,
                                 isStreaming = false,
                                 isError = false,
                                 reasoningDurationMs = elapsed,
                                 modelDisplayName = event.modelUsed,
                                 versions = updatedVersions,
                                 activeVersionIndex = updatedVersions.lastIndex.coerceAtLeast(0),
+                                turnMetrics = turnMetrics,
                             ),
                         )
                         usageRepository.recordUsage(
-                            provider = settings.activeProvider,
+                            provider = effectiveSettings.activeProvider,
                             modelId = event.modelUsed,
                             inputTokens = event.inputTokens,
                             outputTokens = event.outputTokens,
+                            cachedTokens = event.cachedTokens,
+                            sessionId = sessionId,
+                        )
+                        chatRepository.addSessionTokens(
+                            sessionId = sessionId,
+                            inputTokens = event.inputTokens,
+                            outputTokens = event.outputTokens,
+                            cachedTokens = event.cachedTokens,
                         )
                     }
                 }
@@ -370,6 +453,7 @@ class ChatViewModel(
                 sessionId,
                 assistantMessage.copy(
                     text = partial.ifBlank { assistantMessage.text },
+                    reasoningText = reasoningBuffer.toString(),
                     isStreaming = false,
                 ),
             )
@@ -380,6 +464,7 @@ class ChatViewModel(
                 sessionId,
                 assistantMessage.copy(
                     text = errorText,
+                    reasoningText = reasoningBuffer.toString(),
                     isStreaming = false,
                     isError = true,
                 ),
@@ -424,21 +509,38 @@ class ChatViewModel(
         sideQuestionJob = viewModelScope.launch {
             _uiState.update { it.copy(isSideQuestionLoading = true, sideQuestionAnswer = "") }
             val state = _uiState.value
+            val compactHistory = state.messages.takeLast(4).map {
+                it.copy(text = it.text.take(400))
+            }
+            val leanSettings = if (state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
+                state.settings.copy(thinkingLevel = ThinkingLevelOption.LOW)
+            } else {
+                state.settings.copy(thinkingLevel = ThinkingLevelOption.MINIMAL)
+            }
             val buffer = StringBuilder()
             try {
                 aiGateway.streamChat(
-                    history = state.messages.takeLast(6),
+                    history = compactHistory,
                     userPrompt = question,
                     systemInstruction = "Answer this side question briefly and clearly without drifting off topic.",
-                    settings = state.settings,
+                    settings = leanSettings,
                 ).collect { event ->
                     when (event) {
+                        is LlmStreamEvent.ReasoningDelta -> Unit
                         is LlmStreamEvent.Delta -> {
                             buffer.append(event.textChunk)
                             _uiState.update { it.copy(sideQuestionAnswer = buffer.toString()) }
                         }
                         is LlmStreamEvent.Completed -> {
                             _uiState.update { it.copy(sideQuestionAnswer = event.fullText) }
+                            usageRepository.recordUsage(
+                                provider = leanSettings.activeProvider,
+                                modelId = event.modelUsed,
+                                inputTokens = event.inputTokens,
+                                outputTokens = event.outputTokens,
+                                cachedTokens = event.cachedTokens,
+                                sessionId = state.sessionId,
+                            )
                         }
                     }
                 }
@@ -463,19 +565,37 @@ class ChatViewModel(
                     improvedPromptDraft = "",
                 )
             }
+            val settings = _uiState.value.settings
+            val leanSettings = if (settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
+                settings.copy(thinkingLevel = ThinkingLevelOption.LOW)
+            } else {
+                settings.copy(thinkingLevel = ThinkingLevelOption.MINIMAL)
+            }
             val buffer = StringBuilder()
             try {
                 aiGateway.streamChat(
                     history = emptyList(),
                     userPrompt = "Rewrite the following user prompt so it is clearer, specific, and better structured while preserving the user's exact intent and language. Output ONLY the rewritten prompt:\n\n$draft",
                     systemInstruction = "You rewrite prompts cleanly without commentary.",
-                    settings = _uiState.value.settings,
+                    settings = leanSettings,
                 ).collect { event ->
-                    if (event is LlmStreamEvent.Delta) {
-                        buffer.append(event.textChunk)
-                        _uiState.update { it.copy(improvedPromptDraft = buffer.toString()) }
-                    } else if (event is LlmStreamEvent.Completed) {
-                        _uiState.update { it.copy(improvedPromptDraft = event.fullText.trim()) }
+                    when (event) {
+                        is LlmStreamEvent.ReasoningDelta -> Unit
+                        is LlmStreamEvent.Delta -> {
+                            buffer.append(event.textChunk)
+                            _uiState.update { it.copy(improvedPromptDraft = buffer.toString()) }
+                        }
+                        is LlmStreamEvent.Completed -> {
+                            _uiState.update { it.copy(improvedPromptDraft = event.fullText.trim()) }
+                            usageRepository.recordUsage(
+                                provider = leanSettings.activeProvider,
+                                modelId = event.modelUsed,
+                                inputTokens = event.inputTokens,
+                                outputTokens = event.outputTokens,
+                                cachedTokens = event.cachedTokens,
+                                sessionId = _uiState.value.sessionId,
+                            )
+                        }
                     }
                 }
             } catch (ce: CancellationException) {
@@ -489,33 +609,119 @@ class ChatViewModel(
         }
     }
 
-    private fun buildSystemInstruction(): String {
+    private fun compactCurrentContext() {
+        val state = _uiState.value
+        val sid = state.sessionId
+        if (sid == null || state.messages.size < 4) {
+            viewModelScope.launch {
+                _effects.send(ChatEffect.ShowMessage("Context is already compact."))
+            }
+            return
+        }
+        val compact = SmartContextBudget.compactHistory(
+            turns = state.messages.map {
+                ContextTurn(isUser = it.role == MessageRole.USER, text = it.text, isError = it.isError)
+            },
+            existingSummary = state.compactionSummary,
+            forceCompact = true,
+        )
+        viewModelScope.launch {
+            chatRepository.setCompactionSummary(sid, compact.summary)
+            _uiState.update {
+                it.copy(
+                    compactionSummary = compact.summary,
+                    compactedTurnCount = compact.compactedTurnCount,
+                    lastSavedContextTokens = compact.estimatedSavedTokens,
+                )
+            }
+            val savedLabel = SmartContextBudget.formatCompactTokens(compact.estimatedSavedTokens)
+            _effects.send(
+                ChatEffect.ShowMessage(
+                    if (compact.estimatedSavedTokens > 0L) {
+                        "Context compacted · saved ~$savedLabel tokens"
+                    } else {
+                        "Context compacted (${compact.compactedTurnCount} older turns summarized)"
+                    },
+                ),
+            )
+        }
+    }
+
+    private fun adaptiveSettingsFor(
+        settings: AppSettingsState,
+        complexity: QueryComplexity,
+        smartQuotaEnabled: Boolean,
+    ): AppSettingsState {
+        if (!smartQuotaEnabled) return settings
+        // Respect explicit OFF or HIGH user choices; adapt LOW/MEDIUM for simple prompts to save quota.
+        if (settings.thinkingLevel == ThinkingLevelOption.OFF || settings.thinkingLevel == ThinkingLevelOption.HIGH) {
+            return settings
+        }
+        val adapted = when (complexity) {
+            QueryComplexity.SIMPLE -> {
+                if (settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
+                    ThinkingLevelOption.LOW
+                } else {
+                    ThinkingLevelOption.MINIMAL
+                }
+            }
+            QueryComplexity.MODERATE -> settings.thinkingLevel
+            QueryComplexity.COMPLEX -> {
+                if (settings.thinkingLevel == ThinkingLevelOption.MINIMAL) ThinkingLevelOption.LOW
+                else settings.thinkingLevel
+            }
+        }
+        return if (adapted == settings.thinkingLevel) settings else settings.copy(thinkingLevel = adapted)
+    }
+
+    private fun buildSystemInstruction(
+        prompt: String,
+        complexity: QueryComplexity,
+        compactionSummary: String,
+    ): String {
         val state = _uiState.value
         val preset = PersonalizationPresets.all.firstOrNull { it.id == state.settings.personalizationId }
             ?: PersonalizationPresets.all.first()
+        val useLeanPrompt = state.smartQuotaMode &&
+            (complexity == QueryComplexity.SIMPLE || preset.id == "concise")
+
         val depthRule = when (state.settings.searchDepth) {
-            SearchDepth.OFF -> "Search is off; rely on your knowledge and clearly note when facts may be outdated."
-            SearchDepth.INSTANT -> "Give a crisp, fast answer highlighting the key facts."
-            SearchDepth.AUTO -> "Match answer depth to the question: brief for quick asks, structured for complex topics."
-            SearchDepth.DEEP -> "Provide a thorough, multi-angle analysis with trade-offs and comparison tables when useful."
-            SearchDepth.DEEP_RESEARCH -> "Deliver a comprehensive research breakdown with sections, key figures, and clear conclusions."
-            SearchDepth.MAX_RESEARCH -> "Provide maximum depth with structured headings, pros/cons, risks, and actionable recommendations."
+            SearchDepth.OFF -> "Search is off; rely on knowledge and note when facts may be outdated."
+            SearchDepth.INSTANT -> "Give a crisp, fast answer with key facts."
+            SearchDepth.AUTO -> "Match depth to the question."
+            SearchDepth.DEEP -> "Provide multi-angle analysis with trade-offs and comparison tables."
+            SearchDepth.DEEP_RESEARCH -> "Deliver comprehensive research with sections, figures, and conclusions."
+            SearchDepth.MAX_RESEARCH -> "Provide maximum depth with headings, pros/cons, risks, and recommendations."
         }
         val memories = if (state.settings.memoryEnabled) {
-            memoryRepository.memories.value.take(8).map { "- ${it.content}" }
+            SmartContextBudget.selectRelevantMemories(
+                memories = memoryRepository.memories.value.map {
+                    MemoryCandidate(content = it.content, isPinned = it.isPinned)
+                },
+                prompt = prompt,
+                maxCount = if (useLeanPrompt) 3 else 6,
+                maxTokens = if (useLeanPrompt) 120L else 240L,
+            ).map { "- $it" }
         } else {
             emptyList()
         }
         return buildString {
             append(preset.systemInstruction)
-            append("\n\nFormatting for mobile readability:\n")
-            append("- Write clearly in short paragraphs, scannable bullet lists, and clean Markdown tables when comparing options.\n")
-            append("- Lead with the direct answer before background detail.\n")
-            append("- Depth mode: ").append(depthRule).append('\n')
-            append("- When structured visuals genuinely clarify the answer (key metrics, step checklists, callout tips, or numeric bar/line charts), you may include a fenced ```vivigpt-ui JSON block using types: callout {title,body,tone}, metrics {title,items:[{label,value,delta}]}, chart {title,kind:\"bar\"|\"line\",unit,caption,points:[{label,value}]}, steps {title,items:[{title,detail}]}, details {title,body}, choices {title,options:[{label,prompt}]}. Use plain Markdown when simpler.\n")
-            append("- After substantive answers, end with a `::followups` line followed by 2–3 short natural next-question bullets (`- ...`) in the user's language.")
+            if (useLeanPrompt) {
+                append("\nBe direct, accurate, and concise. Depth: ").append(depthRule)
+            } else {
+                append("\n\nMobile formatting:\n")
+                append("- Lead with the direct answer, use short paragraphs, bullets, and Markdown tables for comparisons.\n")
+                append("- Depth: ").append(depthRule).append('\n')
+                append("- For genuinely helpful visuals (metrics, steps, callouts, bar/line charts), you may emit ```vivigpt-ui JSON blocks: callout{title,body,tone}, metrics{title,items:[{label,value,delta}]}, chart{title,kind,unit,caption,points:[{label,value}]}, steps{title,items:[{title,detail}]}, details{title,body}, choices{title,options:[{label,prompt}]}. Otherwise use plain Markdown.\n")
+                append("- End substantive answers with `::followups` and 2-3 short next-question bullets (`- ...`) in the user's language.")
+            }
+            if (compactionSummary.isNotBlank()) {
+                append("\n\nEarlier conversation summary:\n")
+                append(compactionSummary)
+            }
             if (memories.isNotEmpty()) {
-                append("\n\nUser memories:\n")
+                append("\n\nRelevant user memories:\n")
                 append(memories.joinToString("\n"))
             }
         }

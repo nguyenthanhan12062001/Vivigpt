@@ -76,6 +76,7 @@ fun ChatScreen(
     var selectedUserMessage by remember { mutableStateOf<ChatMessage?>(null) }
 
     val copiedText = stringResource(R.string.msg_copied)
+    val chatCopiedText = stringResource(R.string.quota_chat_copied)
     val savedText = stringResource(R.string.msg_saved_toast)
     val micDeniedText = stringResource(R.string.composer_mic_permission_denied)
     val speechUnavailableText = stringResource(R.string.composer_speech_unavailable)
@@ -360,6 +361,19 @@ fun ChatScreen(
         PromptImproveSheet(
             state = state,
             onEvent = viewModel::onEvent,
+        )
+    }
+
+    if (state.isQuotaSheetOpen) {
+        SessionQuotaSheet(
+            state = state,
+            onDismiss = { viewModel.onEvent(ChatUiEvent.SetQuotaSheetOpen(false)) },
+            onToggleSmartQuota = { enabled ->
+                viewModel.onEvent(ChatUiEvent.ToggleSmartQuotaMode(enabled))
+            },
+            onCompactNow = {
+                viewModel.onEvent(ChatUiEvent.CompactContextNow)
+            },
         )
     }
 

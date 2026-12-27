@@ -303,4 +303,27 @@
     <string name="error_missing_byok">Vui lòng nhập Gemini API Key cá nhân trong Cài đặt → Nhà cung cấp AI trước.</string>
     <string name="error_offline_engine_pending">Bộ chạy GGUF cục bộ (llama.cpp) sẽ kích hoạt ở pha Backend. Bạn có thể chuyển sang chế độ Online hoặc quản lý file .gguf trong mục Model Offline.</string>
     <string name="error_generation_timeout">Yêu cầu quá thời gian chờ. Vui lòng thử lại hoặc đổi mô hình.</string>
+
+    <!-- Smart Quota & Context Optimization -->
+    <string name="quota_saver_title">Tiết kiệm Quota thông minh</string>
+    <string name="quota_saver_desc">Tự chỉnh mức suy luận, nén lịch sử cũ và dùng prompt gọn cho câu hỏi đơn giản để giảm token.</string>
+    <string name="quota_chip_tokens">%1$s tok</string>
+    <string name="quota_chip_cache">%1$d%% cache</string>
+    <string name="quota_chip_compacted">Đã nén</string>
+    <string name="quota_sheet_title">Ngữ cảnh &amp; Quota</string>
+    <string name="quota_sheet_input">Đầu vào</string>
+    <string name="quota_sheet_output">Đầu ra</string>
+    <string name="quota_sheet_cached">Cache</string>
+    <string name="quota_sheet_savings">Ước tính tiết kiệm phiên này</string>
+    <string name="quota_sheet_summary_title">Tóm tắt ngữ cảnh đang giữ</string>
+    <string name="quota_sheet_compact_btn">Nén ngữ cảnh ngay</string>
+    <string name="quota_sheet_auto_on">Tự động tối ưu: BẬT</string>
+    <string name="quota_sheet_auto_off">Tự động tối ưu: TẮT</string>
+    <string name="quota_menu_compact">Nén ngữ cảnh</string>
+    <string name="quota_menu_copy_chat">Sao chép cả hội thoại</string>
+    <string name="quota_chat_copied">Đã sao chép toàn bộ hội thoại</string>
+    <string name="slash_compact_sub">Nén các lượt cũ để tiết kiệm quota</string>
+    <string name="slash_quota_sub">Xem token và mức tiết kiệm ngữ cảnh</string>
+    <string name="code_copied_short">Đã chép</string>
+    <string name="code_lines_count">%1$d dòng</string>
 </resources>
