@@ -306,7 +306,8 @@ internal fun decodeCoreLayoutOrMediaNode(
 
     // --- Media Components ---
     "image", "img" -> {
-        val url = sanitizeHttpUrl(map.str("url").ifBlank { map.str("src") }) ?: return null
+        val rawUrl = map.str("url").ifBlank { map.str("src") }
+        val url = PublicHttpAddresses.normalizeDisplayImageUrl(rawUrl).takeIf { it.isNotBlank() } ?: return null
         val ratio = map.double("aspectRatio", map.double("aspect_ratio", 1.6))
             .toFloat()
             .takeIf { it.isFinite() }
@@ -322,9 +323,13 @@ internal fun decodeCoreLayoutOrMediaNode(
         val rawList = (map["items"] as? List<*> ?: map["images"] as? List<*>).orEmpty()
         val items = rawList.mapNotNull { entry ->
             when (entry) {
-                is String -> sanitizeHttpUrl(entry)?.let { GalleryImageItem(url = it) }
+                is String -> {
+                    val norm = PublicHttpAddresses.normalizeDisplayImageUrl(entry)
+                    if (norm.isNotBlank()) GalleryImageItem(url = norm) else null
+                }
                 is Map<*, *> -> {
-                    val url = sanitizeHttpUrl(entry.str("url").ifBlank { entry.str("src") }) ?: return@mapNotNull null
+                    val rawUrl = entry.str("url").ifBlank { entry.str("src") }
+                    val url = PublicHttpAddresses.normalizeDisplayImageUrl(rawUrl).takeIf { it.isNotBlank() } ?: return@mapNotNull null
                     GalleryImageItem(
                         url = url,
                         alt = entry.str("alt").ifBlank { entry.str("title") },
