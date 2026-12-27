@@ -326,4 +326,5 @@
     <string name="slash_quota_sub">Xem token và mức tiết kiệm ngữ cảnh</string>
     <string name="code_copied_short">Đã chép</string>
     <string name="code_lines_count">%1$d dòng</string>
+    <string name="providers_fetch_models">Tải danh sách model</string>
 </resources>

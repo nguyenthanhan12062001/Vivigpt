@@ -326,4 +326,5 @@
     <string name="slash_quota_sub">View token usage &amp; context savings</string>
     <string name="code_copied_short">Copied</string>
     <string name="code_lines_count">%1$d lines</string>
+    <string name="providers_fetch_models">Fetch models</string>
 </resources>

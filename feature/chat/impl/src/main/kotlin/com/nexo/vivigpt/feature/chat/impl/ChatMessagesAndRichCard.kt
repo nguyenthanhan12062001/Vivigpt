@@ -236,7 +236,8 @@ internal fun UserMessageRow(
                         }
                     }
                 }
-                val displayUserText = if (!message.quotedText.isNullOrBlank()) {
+                val quote = message.quotedText
+                val displayUserText = if (!quote.isNullOrBlank()) {
                     message.text.lines()
                         .dropWhile { it.startsWith(">") || it.isBlank() }
                         .joinToString("\n")
@@ -244,7 +245,7 @@ internal fun UserMessageRow(
                 } else {
                     message.text
                 }
-                if (!message.quotedText.isNullOrBlank()) {
+                if (!quote.isNullOrBlank()) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -260,7 +261,7 @@ internal fun UserMessageRow(
                                 .background(glass.userBubbleContent.copy(alpha = 0.7f), RoundedCornerShape(50)),
                         )
                         Text(
-                            text = message.quotedText,
+                            text = quote,
                             style = MaterialTheme.typography.bodySmall.copy(fontStyle = FontStyle.Italic),
                             color = glass.userBubbleContent.copy(alpha = 0.82f),
                             maxLines = 3,
