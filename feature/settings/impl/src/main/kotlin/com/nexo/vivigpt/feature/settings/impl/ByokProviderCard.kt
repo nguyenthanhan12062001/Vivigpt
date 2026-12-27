@@ -3,9 +3,7 @@ package com.nexo.vivigpt.feature.settings.impl
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.NetworkCheck
@@ -51,13 +48,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -70,7 +65,6 @@ import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
 import com.nexo.vivigpt.core.model.DefaultModelCatalog
-import com.nexo.vivigpt.core.model.GeminiKeyHealthStatus
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -325,41 +319,7 @@ internal fun GeminiByokProviderCard(
                     }
 
                     state.byokVerificationReport?.let { report ->
-                        if (report.validKeyCount > 0 && !report.selectedModelFound) {
-                            Text(
-                                text = stringResource(R.string.providers_byok_model_missing_warn),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = glass.warning,
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            report.keyResults.forEach { item ->
-                                val statusColor = when (item.status) {
-                                    GeminiKeyHealthStatus.VALID -> glass.success
-                                    GeminiKeyHealthStatus.QUOTA_EXCEEDED -> glass.warning
-                                    else -> scheme.error
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        text = item.maskedKey,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                    )
-                                    Text(
-                                        text = "${item.status.name} · ${item.message}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statusColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
+                        ByokVerificationReportSection(report = report)
                     }
 
                     HorizontalDivider(color = glass.glassBorder.copy(alpha = 0.35f))
@@ -457,64 +417,14 @@ internal fun GeminiByokProviderCard(
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = glass.glassSurfaceElevated,
-                        border = BorderStroke(1.dp, glass.glassBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { diagnosticsExpanded = !diagnosticsExpanded }
-                            .testTag("byok_diagnostics_toggle"),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    Icons.Outlined.BugReport,
-                                    contentDescription = null,
-                                    tint = scheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = stringResource(R.string.providers_byok_diagnostics),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                Icon(
-                                    imageVector = if (diagnosticsExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = null,
-                                )
-                            }
-                            if (diagnosticsExpanded || state.byokPingResult != null) {
-                                val maskedKey = com.nexo.vivigpt.core.llm.GeminiByokProtocol.maskApiKey(
-                                    keyDraft.ifBlank { settings.geminiByokKey },
-                                )
-                                Text(
-                                    text = "Endpoint: v1beta/models/${settings.geminiByokModelId}:streamGenerateContent?alt=sse\nKey: $maskedKey",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = scheme.onSurfaceVariant,
-                                )
-                                state.byokPingResult?.let { ping ->
-                                    Text(
-                                        text = ping,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontFamily = FontFamily.Monospace,
-                                        color = if (state.byokPingIsError) scheme.error else glass.success,
-                                        modifier = Modifier.testTag("byok_ping_result"),
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    ByokDiagnosticsCard(
+                        modelId = settings.geminiByokModelId,
+                        apiKey = keyDraft.ifBlank { settings.geminiByokKey },
+                        pingResult = state.byokPingResult,
+                        pingIsError = state.byokPingIsError,
+                        expanded = diagnosticsExpanded,
+                        onToggleExpanded = { diagnosticsExpanded = !diagnosticsExpanded },
+                    )
                 }
             }
         }

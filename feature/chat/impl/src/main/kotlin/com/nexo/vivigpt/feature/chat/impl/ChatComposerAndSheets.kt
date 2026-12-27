@@ -115,8 +115,6 @@ internal fun ChatComposerDock(
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
     var cancelArmed by remember { mutableStateOf(false) }
-    var webMenuOpen by remember { mutableStateOf(false) }
-    var thinkMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.composerText) {
         delay(650L)
@@ -243,72 +241,7 @@ internal fun ChatComposerDock(
             Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
                 ComposerSlashMenu(
                     rawInput = state.composerText,
-                    onSelect = { cmd ->
-                        when (cmd) {
-                            QuickSlashCommand.BTW -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SetSideQuestionOpen(true))
-                            }
-                            QuickSlashCommand.DEEP -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
-                            }
-                            QuickSlashCommand.PLAN -> onEvent(ChatUiEvent.ComposerTextChanged("/plan "))
-                            QuickSlashCommand.GOAL -> onEvent(ChatUiEvent.ComposerTextChanged("/goal "))
-                            QuickSlashCommand.REMIND -> onEvent(ChatUiEvent.ComposerTextChanged("/remind "))
-                            QuickSlashCommand.ALARM -> onEvent(ChatUiEvent.ComposerTextChanged("/alarm "))
-                            QuickSlashCommand.TIMER -> onEvent(ChatUiEvent.ComposerTextChanged("/timer "))
-                            QuickSlashCommand.RECALL -> onEvent(ChatUiEvent.ComposerTextChanged("/recall "))
-                            QuickSlashCommand.TOOLS -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SendMessage("/tools"))
-                            }
-                            QuickSlashCommand.IMPROVE -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.RequestImprovePrompt)
-                            }
-                            QuickSlashCommand.COMPACT -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.CompactCurrentSession)
-                            }
-                            QuickSlashCommand.AUTOCOMPACT -> onEvent(ChatUiEvent.ComposerTextChanged("/autocompact 24000"))
-                            QuickSlashCommand.CONTEXT, QuickSlashCommand.COST -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.ToggleContextDialog(true))
-                            }
-                            QuickSlashCommand.MODELS -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SetModelPickerOpen(true))
-                            }
-                            QuickSlashCommand.AGENTS -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SetAgentsSheetOpen(true))
-                            }
-                            QuickSlashCommand.ENV -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SendMessage("/env"))
-                            }
-                            QuickSlashCommand.DOCTOR -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SendMessage("/doctor"))
-                            }
-                            QuickSlashCommand.ARENA -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.OpenArena())
-                            }
-                            QuickSlashCommand.IMAGINE -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged("/imagine "))
-                            }
-                            QuickSlashCommand.VOICE -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.SetRealtimeVoiceOpen(true))
-                            }
-                            QuickSlashCommand.CLEAR -> {
-                                onEvent(ChatUiEvent.ComposerTextChanged(""))
-                                onEvent(ChatUiEvent.ClearCurrentSession)
-                            }
-                        }
-                    },
+                    onSelect = { cmd -> handleComposerSlashCommand(cmd, onEvent) },
                 )
             }
         }
@@ -521,204 +454,29 @@ internal fun ChatComposerDock(
                     },
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        ComposerContextPlusButton(
-                            contextFill = state.estimatedContextFill,
-                            showVoiceInMenu = false,
-                            onPickImage = onPickImage,
-                            onPickDocument = onPickDocument,
-                            onOpenSideQuestion = { onEvent(ChatUiEvent.SetSideQuestionOpen(true)) },
-                            onOpenContextDialog = { onEvent(ChatUiEvent.ToggleContextDialog(true)) },
-                            onVoiceFromMenu = onTapVoice,
-                            onOpenRealtimeVoice = { onEvent(ChatUiEvent.SetRealtimeVoiceOpen(true)) },
-                        )
-
-                        Box {
-                            val webActive = state.settings.searchDepth != SearchDepth.OFF
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = if (webActive) scheme.secondaryContainer else scheme.surfaceContainerLow,
-                                border = BorderStroke(
-                                    0.5.dp,
-                                    if (webActive) scheme.primary.copy(alpha = 0.45f) else glass.glassBorder,
-                                ),
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { webMenuOpen = true }
-                                    .testTag("search_depth_button"),
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Public,
-                                        contentDescription = stringResource(R.string.chat_search_depth),
-                                        tint = if (webActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                    Text(
-                                        text = when (state.settings.searchDepth) {
-                                            SearchDepth.OFF -> stringResource(R.string.composer_chip_web)
-                                            else -> localizedSearchDepthTitle(state.settings.searchDepth)
-                                        },
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (webActive) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (webActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            DropdownMenu(
-                                expanded = webMenuOpen,
-                                onDismissRequest = { webMenuOpen = false },
-                            ) {
-                                SearchDepth.entries.forEach { depth ->
-                                    DropdownMenuItem(
-                                        text = { Text(localizedSearchDepthTitle(depth)) },
-                                        trailingIcon = {
-                                            if (state.settings.searchDepth == depth) {
-                                                Text("✓", color = scheme.primary, fontWeight = FontWeight.Bold)
-                                            }
-                                        },
-                                        onClick = {
-                                            webMenuOpen = false
-                                            onEvent(ChatUiEvent.SetSearchDepth(depth))
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        if (state.activeModelSupportsThinking && state.activeSupportedThinkingLevels.isNotEmpty()) {
-                            Box {
-                                val effectiveLevel = state.effectiveThinkingLevel
-                                val thinkActive = effectiveLevel != ThinkingLevelOption.OFF
-                                val levelText = localizedThinkingLabel(effectiveLevel)
-                                Surface(
-                                    shape = RoundedCornerShape(50),
-                                    color = if (thinkActive) scheme.primaryContainer.copy(alpha = 0.72f) else scheme.surfaceContainerLow,
-                                    border = BorderStroke(
-                                        0.5.dp,
-                                        if (thinkActive) scheme.primary.copy(alpha = 0.45f) else glass.glassBorder,
-                                    ),
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable { thinkMenuOpen = true }
-                                        .testTag("thinking_level_chip"),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Psychology,
-                                            contentDescription = stringResource(R.string.composer_chip_think),
-                                            tint = if (thinkActive) scheme.primary else scheme.onSurfaceVariant,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = if (thinkActive) {
-                                                "${stringResource(R.string.composer_chip_think)} · $levelText"
-                                            } else {
-                                                stringResource(R.string.composer_chip_think)
-                                            },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = if (thinkActive) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (thinkActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                DropdownMenu(
-                                    expanded = thinkMenuOpen,
-                                    onDismissRequest = { thinkMenuOpen = false },
-                                ) {
-                                    state.activeSupportedThinkingLevels.forEach { level ->
-                                        DropdownMenuItem(
-                                            text = { Text(localizedThinkingLabel(level)) },
-                                            trailingIcon = {
-                                                if (effectiveLevel == level) {
-                                                    Text("✓", color = scheme.primary, fontWeight = FontWeight.Bold)
-                                                }
-                                            },
-                                            onClick = {
-                                                thinkMenuOpen = false
-                                                onEvent(ChatUiEvent.SetThinkingLevel(level))
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (improveShown > 0.01f) {
-                            ComposerImproveButton(
-                                onClick = {
-                                    if (typingPaused) {
-                                        onEvent(ChatUiEvent.RequestImprovePrompt)
-                                    }
-                                },
-                                modifier = Modifier.graphicsLayer {
-                                    alpha = improveShown.coerceIn(0f, 1f)
-                                    scaleX = 0.4f + 0.6f * improveShown
-                                    scaleY = 0.4f + 0.6f * improveShown
-                                    rotationZ = (1f - improveShown) * -90f
-                                },
-                            )
-                        }
-
-                        ComposerMicButton(
-                            recording = false,
-                            cancelArmed = cancelArmed,
-                            dragX = dragX,
-                            dragY = dragY,
-                            onTapLock = onTapVoice,
-                            onStartHold = onStartVoiceHold,
-                            onFinish = onFinishVoice,
-                            onCancel = onCancelVoice,
-                            onLock = { onEvent(ChatUiEvent.SetVoiceListening(true, locked = true)) },
-                            onCancelArmedChange = { cancelArmed = it },
-                            onDrag = { x, y ->
-                                dragX = x
-                                dragY = y
-                            },
-                        )
-
-                        ComposerPrimaryActionButton(
-                            canSend = canSend,
-                            showStopOnly = showStopOnly,
-                            showQueueSend = showQueueSend,
-                            isVoiceLocked = false,
-                            onSend = { onEvent(ChatUiEvent.SendMessage()) },
-                            onSendWithSteering = { mode ->
-                                onEvent(ChatUiEvent.SetSteeringMode(mode))
-                                onEvent(ChatUiEvent.SendMessage())
-                            },
-                            onStopGeneration = { onEvent(ChatUiEvent.StopGeneration) },
-                            onStopVoice = onFinishVoice,
-                        )
-                    }
-                }
+                ComposerToolbarRow(
+                    state = state,
+                    typingPaused = typingPaused,
+                    improveShown = improveShown,
+                    canSend = canSend,
+                    showStopOnly = showStopOnly,
+                    showQueueSend = showQueueSend,
+                    cancelArmed = cancelArmed,
+                    dragX = dragX,
+                    dragY = dragY,
+                    onEvent = onEvent,
+                    onPickImage = onPickImage,
+                    onPickDocument = onPickDocument,
+                    onTapVoice = onTapVoice,
+                    onStartVoiceHold = onStartVoiceHold,
+                    onFinishVoice = onFinishVoice,
+                    onCancelVoice = onCancelVoice,
+                    onCancelArmedChange = { cancelArmed = it },
+                    onDrag = { x, y ->
+                        dragX = x
+                        dragY = y
+                    },
+                )
             }
         }
     }

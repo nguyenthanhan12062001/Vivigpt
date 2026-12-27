@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
@@ -64,12 +65,14 @@ internal fun ArtifactPreviewCard(
     inkColor: Color,
     onCopy: (String) -> Unit,
     onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
+    titleOverride: String? = null,
 ) {
     val normLang = language.lowercase().trim()
+    val isMath = normLang in setOf("latex", "math", "tex")
     val isDark = LocalViviGlass.current.isDark
     var fullscreenOpen by remember { mutableStateOf(false) }
     var measuredHeightDp by remember(normLang, source) {
-        mutableIntStateOf(if (normLang in setOf("latex", "math", "tex")) 108 else 210)
+        mutableIntStateOf(210)
     }
 
     val badgeLabel = when (normLang) {
@@ -79,9 +82,11 @@ internal fun ArtifactPreviewCard(
         "latex", "math", "tex" -> "MATH"
         else -> normLang.uppercase()
     }
+    val cardTitle = titleOverride?.takeIf { it.isNotBlank() }
+        ?: stringResource(R.string.artifact_preview_label, badgeLabel)
 
-    val htmlPayload = remember(normLang, source, isDark) {
-        buildSandboxedArtifactHtml(normLang, source, isDark)
+    val htmlPayload = remember(normLang, source, isDark, isMath) {
+        if (isMath) "" else buildSandboxedArtifactHtml(normLang, source, isDark)
     }
 
     Surface(
@@ -105,7 +110,7 @@ internal fun ArtifactPreviewCard(
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = stringResource(R.string.artifact_preview_label, badgeLabel),
+                    text = cardTitle,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = inkColor,
@@ -135,14 +140,23 @@ internal fun ArtifactPreviewCard(
                 }
             }
 
-            SandboxedArtifactWebView(
-                html = htmlPayload,
-                allowInlineScript = normLang in setOf("html", "htm"),
-                onMeasuredHeightDp = { h -> measuredHeightDp = h.coerceIn(96, 460) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(measuredHeightDp.dp),
-            )
+            if (isMath) {
+                ViviLatexDisplayView(
+                    latex = source,
+                    inkColor = inkColor,
+                    textSize = 18.sp,
+                    showCardSurface = true,
+                )
+            } else {
+                SandboxedArtifactWebView(
+                    html = htmlPayload,
+                    allowInlineScript = normLang in setOf("html", "htm"),
+                    onMeasuredHeightDp = { h -> measuredHeightDp = h.coerceIn(96, 460) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(measuredHeightDp.dp),
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -175,7 +189,9 @@ internal fun ArtifactPreviewCard(
 
     if (fullscreenOpen) {
         ArtifactFullscreenSheet(
-            badgeLabel = badgeLabel,
+            title = cardTitle,
+            isMath = isMath,
+            mathSource = source,
             html = htmlPayload,
             allowInlineScript = normLang in setOf("html", "htm"),
             onCopy = { onCopy(source) },
@@ -187,7 +203,9 @@ internal fun ArtifactPreviewCard(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ArtifactFullscreenSheet(
-    badgeLabel: String,
+    title: String,
+    isMath: Boolean,
+    mathSource: String,
     html: String,
     allowInlineScript: Boolean,
     onCopy: () -> Unit,
@@ -210,7 +228,7 @@ private fun ArtifactFullscreenSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.artifact_preview_label, badgeLabel),
+                    text = title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
@@ -222,13 +240,24 @@ private fun ArtifactFullscreenSheet(
                     Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.nav_back))
                 }
             }
-            SandboxedArtifactWebView(
-                html = html,
-                allowInlineScript = allowInlineScript,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(440.dp),
-            )
+            if (isMath) {
+                ViviLatexDisplayView(
+                    latex = mathSource,
+                    inkColor = MaterialTheme.colorScheme.onSurface,
+                    textSize = 22.sp,
+                    horizontalPadding = 16.dp,
+                    verticalPadding = 20.dp,
+                    showCardSurface = true,
+                )
+            } else {
+                SandboxedArtifactWebView(
+                    html = html,
+                    allowInlineScript = allowInlineScript,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(440.dp),
+                )
+            }
         }
     }
 }
@@ -319,7 +348,6 @@ internal fun buildSandboxedArtifactHtml(normLang: String, source: String, isDark
         "svg" -> "<div class=\"svg-wrap\">$source</div>"
         "html", "htm" -> source
         "mermaid" -> renderMermaidFlowFallbackHtml(source, card, fg, border, accent)
-        "latex", "math", "tex" -> renderMathReadableHtml(source, fg, card, border)
         else -> "<pre>${escapeHtml(source)}</pre>"
     }
 
@@ -346,33 +374,6 @@ internal fun buildSandboxedArtifactHtml(normLang: String, source: String, isDark
         <body>$body</body>
         </html>
     """.trimIndent()
-}
-
-private fun renderMathReadableHtml(raw: String, fg: String, card: String, border: String): String {
-    var formatted = escapeHtml(raw.trim().removeSurrounding("$$").removeSurrounding("$"))
-    val replacements = listOf(
-        "\\alpha" to "α", "\\beta" to "β", "\\gamma" to "γ", "\\delta" to "δ",
-        "\\epsilon" to "ε", "\\theta" to "θ", "\\lambda" to "λ", "\\mu" to "μ",
-        "\\pi" to "π", "\\sigma" to "σ", "\\phi" to "φ", "\\omega" to "ω",
-        "\\Delta" to "Δ", "\\Sigma" to "Σ", "\\Omega" to "Ω",
-        "\\infty" to "∞", "\\leq" to "≤", "\\geq" to "≥", "\\neq" to "≠",
-        "\\approx" to "≈", "\\times" to "×", "\\cdot" to "·", "\\div" to "÷",
-        "\\pm" to "±", "\\rightarrow" to "→", "\\Rightarrow" to "⇒",
-        "\\sum" to "∑", "\\prod" to "∏", "\\int" to "∫", "\\partial" to "∂",
-        "\\nabla" to "∇", "\\in" to "∈", "\\forall" to "∀", "\\exists" to "∃",
-        "\\sqrt" to "√",
-    )
-    replacements.forEach { (tex, glyph) -> formatted = formatted.replace(tex, glyph) }
-    formatted = formatted.replace(Regex("""\\frac\{([^}]+)\}\{([^}]+)\}""")) { m ->
-        "<span style=\"display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;margin:0 4px;\">" +
-            "<span style=\"border-bottom:1px solid $fg;padding:0 4px;\">${m.groupValues[1]}</span>" +
-            "<span style=\"padding:0 4px;\">${m.groupValues[2]}</span></span>"
-    }
-    formatted = formatted.replace(Regex("""\^\{([^}]+)\}"""), "<sup>$1</sup>")
-    formatted = formatted.replace(Regex("""\^([A-Za-z0-9+\-])"""), "<sup>$1</sup>")
-    formatted = formatted.replace(Regex("""_\{([^}]+)\}"""), "<sub>$1</sub>")
-    formatted = formatted.replace(Regex("""_([A-Za-z0-9])"""), "<sub>$1</sub>")
-    return "<div class=\"math-box\" style=\"background:$card;border-color:$border;color:$fg\">$formatted</div>"
 }
 
 private fun renderMermaidFlowFallbackHtml(

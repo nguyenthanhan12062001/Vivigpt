@@ -9,9 +9,6 @@ import com.nexo.vivigpt.core.model.SearchDepth
 import com.nexo.vivigpt.core.model.WebCitation
 import com.nexo.vivigpt.feature.web.api.WebGroundingBridge
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -20,22 +17,13 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.buildJsonArray
-import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.put
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
-import java.net.URI
-import java.net.URLDecoder
-import java.net.URLEncoder
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
@@ -57,6 +45,7 @@ class WebGroundingBridgeImpl(
     private val requestSemaphore = Semaphore(6)
     private val hostLastFetchMs = ConcurrentHashMap<String, Long>()
     private val hostCooldownUntilMs = ConcurrentHashMap<String, Long>()
+    private val backends = WebSearchBackends(client, json, requestSemaphore, BROWSER_UA)
 
     override suspend fun search(
         query: String,
@@ -96,14 +85,14 @@ class WebGroundingBridgeImpl(
 
         runCatching {
             val rawResults = if (normProvider == "keyless" || apiKey.isBlank()) {
-                searchKeylessMulti(cleanQuery, targetCount)
+                backends.searchKeylessMulti(cleanQuery, targetCount)
             } else {
                 searchWithKeyFailover(normProvider, cleanQuery, targetCount, apiKey, depth != SearchDepth.INSTANT)
             }
 
             val deduped = rawResults
                 .filter { it.url.startsWith("http://") || it.url.startsWith("https://") }
-                .distinctBy { canonicalKey(it.url) }
+                .distinctBy { WebPageParsingHelpers.canonicalKey(it.url) }
 
             val ranked = if (deduped.size > 1) {
                 val combinedTexts = deduped.map { "${it.title}. ${it.snippet}" }
@@ -134,7 +123,7 @@ class WebGroundingBridgeImpl(
             return@withContext Result.failure(err)
         }
         val cleanUrl = validUri.toString()
-        val cacheKey = "page|${canonicalKey(cleanUrl)}"
+        val cacheKey = "page|${WebPageParsingHelpers.canonicalKey(cleanUrl)}"
 
         synchronized(cacheLock) {
             pageCache[cacheKey]?.let { (ts, text) ->
@@ -154,7 +143,6 @@ class WebGroundingBridgeImpl(
             val host = validUri.host.orEmpty().lowercase()
             awaitHostPacing(host)
 
-            // Dedicated structured Reddit JSON API if thread URL
             if (host.endsWith("reddit.com") && "/comments/" in cleanUrl) {
                 fetchRedditThreadStructured(cleanUrl)?.let { redditText ->
                     cachePageResult(cacheKey, redditText)
@@ -173,23 +161,23 @@ class WebGroundingBridgeImpl(
                     val raw = res.body?.string().orEmpty()
                     val retrySec = RetryAfterParser.parseRetryAfterSeconds(res.header("Retry-After"), raw) ?: 30
                     hostCooldownUntilMs[host] = System.currentTimeMillis() + retrySec * 1_000L
-                    if (tavilyExtractKey.isNotBlank() && isCloudflareOrJsWall(raw)) {
-                        return@use extractViaTavily(cleanUrl, tavilyExtractKey)
+                    if (tavilyExtractKey.isNotBlank() && WebPageParsingHelpers.isCloudflareOrJsWall(raw)) {
+                        return@use backends.extractViaTavily(cleanUrl, tavilyExtractKey)
                     }
                     error("HTTP ${res.code}")
                 }
                 if (!res.isSuccessful) error("HTTP ${res.code}")
                 val raw = res.body?.string().orEmpty().take(400_000)
-                if (isCloudflareOrJsWall(raw)) {
+                if (WebPageParsingHelpers.isCloudflareOrJsWall(raw)) {
                     if (tavilyExtractKey.isNotBlank()) {
-                        return@use extractViaTavily(cleanUrl, tavilyExtractKey)
+                        return@use backends.extractViaTavily(cleanUrl, tavilyExtractKey)
                     }
                     error("Page requires JavaScript / Cloudflare verification")
                 }
-                val structuredJsonLd = extractJsonLdSummary(raw)
+                val structuredJsonLd = WebPageParsingHelpers.extractJsonLdSummary(json, raw)
                 val pageTitle = StructuredPageTextExtractor.extractTitle(raw)
                 val metaDesc = StructuredPageTextExtractor.extractMetaDescription(raw)
-                val ogImage = extractOgImageUrl(raw)
+                val ogImage = WebPageParsingHelpers.extractOgImageUrl(raw)
                 val bodyText = StructuredPageTextExtractor.extractReadableText(raw, maxChars = 13_000)
                 buildString {
                     if (pageTitle.isNotBlank()) append("Title: ").append(pageTitle).append('\n')
@@ -212,14 +200,14 @@ class WebGroundingBridgeImpl(
         val norm = providerId.trim().lowercase()
         if (norm == "keyless") {
             return@withContext runCatching {
-                val items = searchKeylessMulti("wikipedia", 2)
+                val items = backends.searchKeylessMulti("wikipedia", 2)
                 "Keyless OK • ${items.size} results"
             }
         }
         val firstKey = apiKey.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }
             ?: return@withContext Result.failure(IllegalArgumentException("API key is empty"))
         runCatching {
-            val items = searchWithProvider(norm, "OpenAI GPT", 2, firstKey, deep = false)
+            val items = backends.searchWithProvider(norm, "OpenAI GPT", 2, firstKey, deep = false)
             "Verified (${items.size} results)"
         }
     }
@@ -288,353 +276,12 @@ class WebGroundingBridgeImpl(
         val keys = rawApiKey.split(',', '\n').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         var lastError: Throwable? = null
         for (key in keys) {
-            val attempt = runCatching { searchWithProvider(provider, query, limit, key, deep) }
+            val attempt = runCatching { backends.searchWithProvider(provider, query, limit, key, deep) }
             attempt.getOrNull()?.let { return it }
             lastError = attempt.exceptionOrNull()
         }
         if (lastError != null) throw lastError
-        return searchKeylessMulti(query, limit)
-    }
-
-    private suspend fun searchWithProvider(
-        provider: String,
-        query: String,
-        limit: Int,
-        apiKey: String,
-        deep: Boolean,
-    ): List<WebCitation> = requestSemaphore.withPermit {
-        when (provider) {
-            "tavily" -> searchTavily(query, limit, apiKey, deep)
-            "exa" -> searchExa(query, limit, apiKey)
-            "brave" -> searchBraveApi(query, limit, apiKey)
-            "serper" -> searchSerper(query, limit, apiKey)
-            "serpapi" -> searchSerpApi(query, limit, apiKey)
-            "jina" -> searchJina(query, limit, apiKey)
-            "firecrawl" -> searchFirecrawl(query, limit, apiKey)
-            "perplexity" -> searchPerplexity(query, limit, apiKey)
-            else -> searchKeylessMulti(query, limit)
-        }
-    }
-
-    private suspend fun searchKeylessMulti(query: String, limit: Int): List<WebCitation> = coroutineScope {
-        val ddgJob = async { runCatching { requestSemaphore.withPermit { searchDuckDuckGoHtml(query) } }.getOrDefault(emptyList()) }
-        val wikiJob = async { runCatching { requestSemaphore.withPermit { searchWikipedia(query) } }.getOrDefault(emptyList()) }
-        val ddgResults = ddgJob.await()
-        val wikiResults = wikiJob.await()
-        val generalResults = ddgResults.toMutableList()
-        if (generalResults.size < 3) {
-            val liteResults = runCatching { requestSemaphore.withPermit { searchDuckDuckGoLite(query) } }.getOrDefault(emptyList())
-            generalResults += liteResults
-        }
-        if (generalResults.size < 3) {
-            val bingResults = runCatching { requestSemaphore.withPermit { searchBingHtml(query) } }.getOrDefault(emptyList())
-            generalResults += bingResults
-        }
-        (generalResults + wikiResults)
-            .distinctBy { canonicalKey(it.url) }
-            .take(maxOf(limit * 2, 10))
-    }
-
-    private fun searchDuckDuckGoHtml(query: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val req = Request.Builder()
-            .url("https://html.duckduckgo.com/html/?q=$encoded")
-            .header("User-Agent", BROWSER_UA)
-            .header("Accept", "text/html,application/xhtml+xml")
-            .build()
-        val html = client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return emptyList()
-            res.body?.string().orEmpty()
-        }
-        val linkRegex = Regex("(?s)<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>")
-        val snippetRegex = Regex("(?s)class=\"[^\"]*result__snippet[^\"]*\"[^>]*>(.*?)</(?:a|div|span)>")
-        val links = linkRegex.findAll(html).toList()
-        val snippets = snippetRegex.findAll(html).map { stripHtml(it.groupValues[1]) }.toList()
-        return links.mapIndexedNotNull { idx, match ->
-            var href = match.groupValues[1]
-            val uddg = Regex("[?&]uddg=([^&]+)").find(href)?.groupValues?.get(1)
-            if (uddg != null) {
-                href = runCatching { URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(href)
-            }
-            if (!href.startsWith("http")) return@mapIndexedNotNull null
-            val title = stripHtml(match.groupValues[2]).ifBlank { domainOf(href) }
-            WebCitation(title = title, url = href, domain = domainOf(href), snippet = snippets.getOrElse(idx) { "" })
-        }
-    }
-
-    private fun searchDuckDuckGoLite(query: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val req = Request.Builder()
-            .url("https://lite.duckduckgo.com/lite/?q=$encoded")
-            .header("User-Agent", BROWSER_UA)
-            .header("Accept", "text/html,application/xhtml+xml")
-            .build()
-        val html = client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return emptyList()
-            res.body?.string().orEmpty()
-        }
-        val linkRegex = Regex("(?is)<a[^>]*class=['\"]result-link['\"][^>]*href=['\"]([^'\"]+)['\"][^>]*>(.*?)</a>")
-        val snippetRegex = Regex("(?is)<td[^>]*class=['\"]result-snippet['\"][^>]*>(.*?)</td>")
-        val links = linkRegex.findAll(html).toList()
-        val snippets = snippetRegex.findAll(html).map { stripHtml(it.groupValues[1]) }.toList()
-        return links.mapIndexedNotNull { idx, match ->
-            var href = match.groupValues[1]
-            val uddg = Regex("[?&]uddg=([^&]+)").find(href)?.groupValues?.get(1)
-            if (uddg != null) {
-                href = runCatching { URLDecoder.decode(uddg, "UTF-8") }.getOrDefault(href)
-            }
-            if (!href.startsWith("http")) return@mapIndexedNotNull null
-            val title = stripHtml(match.groupValues[2]).ifBlank { domainOf(href) }
-            WebCitation(title = title, url = href, domain = domainOf(href), snippet = snippets.getOrElse(idx) { "" })
-        }
-    }
-
-    private fun searchBingHtml(query: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val req = Request.Builder()
-            .url("https://www.bing.com/search?q=$encoded")
-            .header("User-Agent", BROWSER_UA)
-            .header("Accept", "text/html")
-            .build()
-        val html = client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return emptyList()
-            res.body?.string().orEmpty()
-        }
-        val itemRegex = Regex("(?s)<li class=\"b_algo\".*?</li>")
-        return itemRegex.findAll(html).mapNotNull { item ->
-            val block = item.value
-            val linkMatch = Regex("<h2><a[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>").find(block) ?: return@mapNotNull null
-            val href = linkMatch.groupValues[1]
-            if (!href.startsWith("http")) return@mapNotNull null
-            val snippet = Regex("(?s)<p[^>]*>(.*?)</p>").find(block)?.groupValues?.get(1).orEmpty()
-            WebCitation(title = stripHtml(linkMatch.groupValues[2]).ifBlank { domainOf(href) }, url = href, domain = domainOf(href), snippet = stripHtml(snippet))
-        }.toList()
-    }
-
-    private fun searchWikipedia(query: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val isVi = Regex("[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]", RegexOption.IGNORE_CASE)
-            .containsMatchIn(query)
-        val lang = if (isVi) "vi" else "en"
-        val url = "https://$lang.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encoded&utf8=&format=json&srlimit=4"
-        val req = Request.Builder().url(url).header("User-Agent", "ViviGPTAndroid/1.0").build()
-        return client.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return emptyList()
-            val body = res.body?.string().orEmpty()
-            val root = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return emptyList()
-            val items = root["query"]?.jsonObject?.get("search")?.jsonArray ?: return emptyList()
-            items.mapNotNull { el ->
-                val obj = el as? JsonObject ?: return@mapNotNull null
-                val title = obj["title"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val snippet = stripHtml(obj["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                val pageUrl = "https://$lang.wikipedia.org/wiki/${URLEncoder.encode(title.replace(' ', '_'), "UTF-8")}"
-                WebCitation(title = title, url = pageUrl, domain = "$lang.wikipedia.org", snippet = snippet)
-            }
-        }
-    }
-
-    private fun searchTavily(query: String, limit: Int, apiKey: String, deep: Boolean): List<WebCitation> {
-        val payload = buildJsonObject {
-            put("query", query)
-            put("max_results", limit.coerceIn(1, 20))
-            put("search_depth", if (deep) "advanced" else "basic")
-        }
-        val req = Request.Builder()
-            .url("https://api.tavily.com/search")
-            .header("Authorization", "Bearer $apiKey")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Tavily HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = o["content"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            }
-        }
-    }
-
-    private fun extractViaTavily(url: String, apiKey: String): String {
-        val firstKey = apiKey.split(',', '\n').map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty()
-        if (firstKey.isEmpty()) error("Missing Tavily key")
-        val payload = buildJsonObject {
-            put("urls", buildJsonArray { add(url) })
-        }
-        val req = Request.Builder()
-            .url("https://api.tavily.com/extract")
-            .header("Authorization", "Bearer $firstKey")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Tavily extract HTTP ${res.code}")
-            val first = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray?.firstOrNull()?.jsonObject
-            first?.get("raw_content")?.jsonPrimitive?.contentOrNull?.take(14_000)
-                ?: error("Tavily extract returned empty")
-        }
-    }
-
-    private fun searchExa(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val payload = buildJsonObject {
-            put("query", query)
-            put("type", "auto")
-            put("numResults", limit.coerceIn(1, 20))
-        }
-        val req = Request.Builder()
-            .url("https://api.exa.ai/search")
-            .header("x-api-key", apiKey)
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Exa HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["results"]?.jsonArray ?: JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = o["summary"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            }
-        }
-    }
-
-    private fun searchBraveApi(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val req = Request.Builder()
-            .url("https://api.search.brave.com/res/v1/web/search?q=$encoded&count=${limit.coerceIn(1, 20)}")
-            .header("Accept", "application/json")
-            .header("X-Subscription-Token", apiKey)
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Brave HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["web"]?.jsonObject?.get("results")?.jsonArray ?: JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val thumb = o["thumbnail"]?.let { it as? JsonObject }?.get("src")?.jsonPrimitive?.contentOrNull
-                    ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty()
-                WebCitation(
-                    title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link),
-                    url = link,
-                    domain = domainOf(link),
-                    snippet = stripHtml(o["description"]?.jsonPrimitive?.contentOrNull.orEmpty()),
-                    imageUrl = thumb,
-                )
-            }
-        }
-    }
-
-    private fun searchSerper(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val payload = buildJsonObject {
-            put("q", query)
-            put("num", limit.coerceIn(1, 20))
-        }
-        val req = Request.Builder()
-            .url("https://google.serper.dev/search")
-            .header("X-API-KEY", apiKey)
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Serper HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["organic"]?.jsonArray ?: JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["link"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = o["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            }
-        }
-    }
-
-    private fun searchSerpApi(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val encodedKey = URLEncoder.encode(apiKey, "UTF-8")
-        val req = Request.Builder()
-            .url("https://serpapi.com/search.json?q=$encoded&num=${limit.coerceIn(1, 20)}&api_key=$encodedKey")
-            .header("Accept", "application/json")
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("SerpAPI HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["organic_results"]?.jsonArray ?: JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["link"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = o["snippet"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            }
-        }
-    }
-
-    private fun searchJina(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val encoded = URLEncoder.encode(query, "UTF-8")
-        val builder = Request.Builder()
-            .url("https://s.jina.ai/?q=$encoded")
-            .header("Accept", "application/json")
-        if (apiKey.isNotBlank()) builder.header("Authorization", "Bearer $apiKey")
-        return client.newCall(builder.build()).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Jina HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: JsonArray(emptyList())
-            arr.take(limit).mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = o["description"]?.jsonPrimitive?.contentOrNull ?: o["content"]?.jsonPrimitive?.contentOrNull.orEmpty().take(320))
-            }
-        }
-    }
-
-    private fun searchFirecrawl(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val payload = buildJsonObject {
-            put("query", query)
-            put("limit", limit.coerceIn(1, 20))
-        }
-        val req = Request.Builder()
-            .url("https://api.firecrawl.dev/v1/search")
-            .header("Authorization", "Bearer $apiKey")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Firecrawl HTTP ${res.code}")
-            val arr = json.parseToJsonElement(body).jsonObject["data"]?.jsonArray ?: JsonArray(emptyList())
-            arr.mapNotNull { el ->
-                val o = el as? JsonObject ?: return@mapNotNull null
-                val link = o["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = o["description"]?.jsonPrimitive?.contentOrNull.orEmpty())
-            }
-        }
-    }
-
-    private fun searchPerplexity(query: String, limit: Int, apiKey: String): List<WebCitation> {
-        val payload = buildJsonObject {
-            put("model", "sonar")
-            put("messages", buildJsonArray { add(buildJsonObject { put("role", "user"); put("content", query) }) })
-        }
-        val req = Request.Builder()
-            .url("https://api.perplexity.ai/chat/completions")
-            .header("Authorization", "Bearer $apiKey")
-            .post(payload.toString().toRequestBody(JSON_MEDIA))
-            .build()
-        return client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) error("Perplexity HTTP ${res.code}")
-            val root = json.parseToJsonElement(body).jsonObject
-            val summary = root["choices"]?.jsonArray?.firstOrNull()?.jsonObject
-                ?.get("message")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
-            val citations = root["citations"]?.jsonArray ?: JsonArray(emptyList())
-            val out = citations.take(limit).mapIndexedNotNull { idx, el ->
-                val link = el.jsonPrimitive.contentOrNull ?: return@mapIndexedNotNull null
-                WebCitation(
-                    title = domainOf(link),
-                    url = link,
-                    domain = domainOf(link),
-                    snippet = if (idx == 0) summary.take(450) else "",
-                )
-            }
-            out
-        }
+        return backends.searchKeylessMulti(query, limit)
     }
 
     private suspend fun fetchRedditThreadStructured(cleanUrl: String): String? = runCatching {
@@ -666,80 +313,7 @@ class WebGroundingBridgeImpl(
         }
     }.getOrNull()
 
-    private fun extractJsonLdSummary(html: String): String {
-        val regex = Regex("(?is)<script[^>]*type=\"application/ld\\+json\"[^>]*>(.*?)</script>")
-        val pieces = mutableListOf<String>()
-        for (m in regex.findAll(html).take(2)) {
-            val raw = m.groupValues[1].trim()
-            val obj = runCatching { json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: continue
-            val headline = obj["headline"]?.jsonPrimitive?.contentOrNull ?: obj["name"]?.jsonPrimitive?.contentOrNull
-            val desc = obj["description"]?.jsonPrimitive?.contentOrNull
-            val published = obj["datePublished"]?.jsonPrimitive?.contentOrNull
-            if (!headline.isNullOrBlank()) pieces += "Headline: $headline"
-            if (!published.isNullOrBlank()) pieces += "Published: $published"
-            if (!desc.isNullOrBlank()) pieces += "Summary: ${desc.take(320)}"
-        }
-        return pieces.joinToString("\n")
-    }
-
-    private fun extractOgImageUrl(html: String): String {
-        val patterns = listOf(
-            Regex("""(?is)<meta[^>]+(?:property|name)=["']og:image(?::secure_url)?["'][^>]+content=["'](https?://[^"']+)["']"""),
-            Regex("""(?is)<meta[^>]+content=["'](https?://[^"']+)["'][^>]+(?:property|name)=["']og:image(?::secure_url)?["']"""),
-            Regex("""(?is)<meta[^>]+(?:property|name)=["']twitter:image["'][^>]+content=["'](https?://[^"']+)["']"""),
-            Regex("""(?is)<meta[^>]+content=["'](https?://[^"']+)["'][^>]+(?:property|name)=["']twitter:image["']"""),
-        )
-        for (regex in patterns) {
-            val rawUrl = regex.find(html)?.groupValues?.getOrNull(1)?.trim() ?: continue
-            if (PublicHttpAddresses.validatePublicHttpUrl(rawUrl).isSuccess) {
-                return rawUrl
-            }
-        }
-        return ""
-    }
-
-    private fun isCloudflareOrJsWall(raw: String): Boolean {
-        if (raw.isBlank()) return false
-        val lower = raw.lowercase()
-        return ("just a moment..." in lower && "cloudflare" in lower) ||
-            "cf-browser-verification" in lower ||
-            "enable javascript and cookies to continue" in lower ||
-            ("checking your browser before accessing" in lower)
-    }
-
-    private fun htmlToReadableText(html: String): String {
-        val cleaned = html
-            .replace(Regex("(?is)<script[^>]*>.*?</script>"), " ")
-            .replace(Regex("(?is)<style[^>]*>.*?</style>"), " ")
-            .replace(Regex("(?is)<noscript[^>]*>.*?</noscript>"), " ")
-            .replace(Regex("(?is)<(br|p|div|li|h[1-6]|tr)[^>]*>"), "\n")
-        return stripHtml(cleaned)
-            .lines()
-            .map { it.trim() }
-            .filter { it.length >= 2 }
-            .joinToString("\n")
-    }
-
-    private fun stripHtml(s: String): String = s
-        .replace(Regex("<[^>]+>"), "")
-        .replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&#x27;", "'")
-        .replace("&nbsp;", " ")
-        .replace(Regex("[ \\t]+"), " ")
-        .trim()
-
-    private fun domainOf(rawUrl: String): String =
-        runCatching { URI(rawUrl).host.orEmpty().removePrefix("www.") }.getOrDefault(rawUrl)
-
-    private fun canonicalKey(rawUrl: String): String =
-        rawUrl.substringBefore('#').trimEnd('/').lowercase()
-
     private companion object {
-        val JSON_MEDIA = "application/json".toMediaType()
         const val SEARCH_TTL_MS = 30 * 60_000L
         const val PAGE_TTL_MS = 6 * 60 * 60_000L
         const val HOST_PACE_MS = 1_000L

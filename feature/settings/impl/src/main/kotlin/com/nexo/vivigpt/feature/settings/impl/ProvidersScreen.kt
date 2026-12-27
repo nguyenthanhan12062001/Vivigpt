@@ -1,7 +1,6 @@
 package com.nexo.vivigpt.feature.settings.impl
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
@@ -27,25 +25,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.SmartToy
-import androidx.compose.material.icons.outlined.Visibility
-import androidx.compose.material.icons.outlined.VisibilityOff
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -53,12 +39,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,15 +50,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,8 +65,6 @@ import com.nexo.vivigpt.core.designsystem.components.ViviSubScreenTopBar
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
 import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
-import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
-import com.nexo.vivigpt.core.model.DefaultModelCatalog
 import com.nexo.vivigpt.core.model.FallbackTarget
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -362,107 +340,22 @@ fun ProvidersScreen(
 
                     // 4. Failover Chain
                     item {
-                        ViviGlassCard(shape = RoundedCornerShape(24.dp)) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .background(ViviCyan.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(Icons.Outlined.Shield, contentDescription = null, tint = ViviCyan)
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = stringResource(R.string.providers_fallback_title),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Text(
-                                            text = stringResource(R.string.providers_fallback_sub),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = scheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                                state.fallbackPolicy.targets.forEachIndexed { idx, target ->
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = glass.glassSurfaceElevated,
-                                        border = BorderStroke(1.dp, glass.glassBorder),
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text(
-                                                text = "${idx + 1}. ${target.label.ifBlank { target.modelId }}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                modifier = Modifier.weight(1f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            IconButton(onClick = { fallbackPendingRemoveIdx = idx }) {
-                                                Icon(
-                                                    Icons.Outlined.DeleteOutline,
-                                                    contentDescription = stringResource(R.string.providers_fallback_remove_title),
-                                                    tint = scheme.error,
-                                                    modifier = Modifier.size(18.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            viewModel.onEvent(
-                                                SettingsUiEvent.AddFallbackTarget(
-                                                    FallbackTarget(
-                                                        provider = settings.activeProvider,
-                                                        modelId = settings.activeModelId,
-                                                        label = "${settings.activeProvider.name}: ${settings.activeModelId}",
-                                                    ),
-                                                ),
-                                            )
-                                        },
-                                        enabled = state.fallbackPolicy.targets.size < state.fallbackPolicy.maxFallbacks,
-                                        shape = RoundedCornerShape(50),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp)
-                                            .testTag("add_fallback_button"),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.providers_fallback_add),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    if (state.fallbackPolicy.targets.isNotEmpty()) {
-                                        TextButton(
-                                            onClick = { confirmClearFallbacks = true },
-                                            modifier = Modifier.heightIn(min = 48.dp),
-                                        ) {
-                                            Text(stringResource(R.string.providers_fallback_clear))
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        FailoverChainCard(
+                            policy = state.fallbackPolicy,
+                            onAddCurrent = {
+                                viewModel.onEvent(
+                                    SettingsUiEvent.AddFallbackTarget(
+                                        FallbackTarget(
+                                            provider = settings.activeProvider,
+                                            modelId = settings.activeModelId,
+                                            label = "${settings.activeProvider.name}: ${settings.activeModelId}",
+                                        ),
+                                    ),
+                                )
+                            },
+                            onRequestRemove = { fallbackPendingRemoveIdx = it },
+                            onRequestClear = { confirmClearFallbacks = true },
+                        )
                     }
                 }
             }
@@ -501,38 +394,13 @@ fun ProvidersScreen(
     if (removeIdx != null) {
         val target = state.fallbackPolicy.targets.getOrNull(removeIdx)
         if (target != null) {
-            AlertDialog(
-                onDismissRequest = { fallbackPendingRemoveIdx = null },
-                title = { Text(stringResource(R.string.providers_fallback_remove_title)) },
-                text = {
-                    Text(
-                        text = stringResource(
-                            R.string.providers_fallback_remove_msg,
-                            target.label.ifBlank { target.modelId },
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+            RemoveFallbackConfirmDialog(
+                target = target,
+                onConfirm = {
+                    viewModel.onEvent(SettingsUiEvent.RemoveFallbackTarget(removeIdx))
+                    fallbackPendingRemoveIdx = null
                 },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            viewModel.onEvent(SettingsUiEvent.RemoveFallbackTarget(removeIdx))
-                            fallbackPendingRemoveIdx = null
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = scheme.error,
-                            contentColor = scheme.onError,
-                        ),
-                        modifier = Modifier.testTag("confirm_remove_fallback_button"),
-                    ) {
-                        Text(stringResource(R.string.chat_delete_confirm_btn))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { fallbackPendingRemoveIdx = null }) {
-                        Text(stringResource(R.string.providers_custom_cancel))
-                    }
-                },
+                onDismiss = { fallbackPendingRemoveIdx = null },
             )
         } else {
             fallbackPendingRemoveIdx = null
@@ -540,176 +408,12 @@ fun ProvidersScreen(
     }
 
     if (confirmClearFallbacks) {
-        AlertDialog(
-            onDismissRequest = { confirmClearFallbacks = false },
-            title = { Text(stringResource(R.string.providers_fallback_clear_title)) },
-            text = {
-                Text(
-                    text = stringResource(R.string.providers_fallback_clear_msg),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+        ClearFallbacksConfirmDialog(
+            onConfirm = {
+                viewModel.onEvent(SettingsUiEvent.ClearFallbackTargets)
+                confirmClearFallbacks = false
             },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        viewModel.onEvent(SettingsUiEvent.ClearFallbackTargets)
-                        confirmClearFallbacks = false
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = scheme.error,
-                        contentColor = scheme.onError,
-                    ),
-                    modifier = Modifier.testTag("confirm_clear_fallbacks_button"),
-                ) {
-                    Text(stringResource(R.string.providers_clear_confirm_btn))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmClearFallbacks = false }) {
-                    Text(stringResource(R.string.providers_custom_cancel))
-                }
-            },
+            onDismiss = { confirmClearFallbacks = false },
         )
     }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AddCustomEndpointDialog(
-    isFetchingModels: Boolean,
-    fetchedModels: List<String>,
-    catalogError: String?,
-    onFetchModels: (String, String, Boolean) -> Unit,
-    onDismiss: () -> Unit,
-    onSave: (String, String, String, String, Boolean) -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("https://api.openai.com/v1") }
-    var apiKey by remember { mutableStateOf("") }
-    var apiKeyVisible by remember { mutableStateOf(false) }
-    var modelId by remember { mutableStateOf("gpt-4.1-mini") }
-    var isAnthropic by remember { mutableStateOf(false) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.providers_custom_dialog_title)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(R.string.providers_custom_name)) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = url,
-                    onValueChange = { url = it },
-                    label = { Text(stringResource(R.string.providers_custom_url)) },
-                    singleLine = true,
-                )
-                OutlinedTextField(
-                    value = apiKey,
-                    onValueChange = { apiKey = it },
-                    label = { Text(stringResource(R.string.providers_your_api_key)) },
-                    trailingIcon = {
-                        IconButton(
-                            onClick = { apiKeyVisible = !apiKeyVisible },
-                            modifier = Modifier.testTag("toggle_custom_api_key_visibility"),
-                        ) {
-                            Icon(
-                                imageVector = if (apiKeyVisible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
-                                contentDescription = stringResource(
-                                    if (apiKeyVisible) R.string.providers_hide_api_key else R.string.providers_show_api_key,
-                                ),
-                            )
-                        }
-                    },
-                    visualTransformation = if (apiKeyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Password,
-                    ),
-                    singleLine = true,
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(stringResource(R.string.providers_anthropic_api_toggle), style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = isAnthropic, onCheckedChange = {
-                        isAnthropic = it
-                        if (it && url == "https://api.openai.com/v1") {
-                            url = "https://api.anthropic.com"
-                            modelId = "claude-sonnet-4-5"
-                        } else if (!it && url == "https://api.anthropic.com") {
-                            url = "https://api.openai.com/v1"
-                            modelId = "gpt-4.1-mini"
-                        }
-                    })
-                }
-                OutlinedTextField(
-                    value = modelId,
-                    onValueChange = { modelId = it },
-                    label = { Text(stringResource(R.string.providers_custom_model)) },
-                    singleLine = true,
-                )
-                OutlinedButton(
-                    onClick = { onFetchModels(url, apiKey, isAnthropic) },
-                    enabled = url.isNotBlank() && !isFetchingModels,
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("fetch_endpoint_models_button"),
-                ) {
-                    if (isFetchingModels) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.size(8.dp))
-                    }
-                    Text(stringResource(R.string.providers_fetch_models))
-                }
-                catalogError?.let { err ->
-                    Text(
-                        text = err,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (fetchedModels.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        fetchedModels.take(8).forEach { id ->
-                            FilterChip(
-                                selected = modelId == id,
-                                onClick = { modelId = id },
-                                label = {
-                                    Text(
-                                        text = id,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(name.ifBlank { modelId }, url, apiKey, modelId, isAnthropic) },
-                enabled = url.isNotBlank() && modelId.isNotBlank(),
-            ) {
-                Text(stringResource(R.string.providers_custom_save))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.providers_custom_cancel))
-            }
-        },
-    )
 }

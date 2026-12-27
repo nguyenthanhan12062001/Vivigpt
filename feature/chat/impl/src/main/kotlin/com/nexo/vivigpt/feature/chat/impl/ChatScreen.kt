@@ -6,38 +6,18 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.gestures.scrollBy
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,15 +30,12 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -68,9 +45,7 @@ import com.nexo.vivigpt.core.designsystem.components.ViviAmbientBackground
 import com.nexo.vivigpt.core.designsystem.components.ViviSwipeSnackbarHost
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.MessageRole
-import com.nexo.vivigpt.core.model.SearchDepth
 import com.nexo.vivigpt.core.model.VoiceEngine
-import com.nexo.vivigpt.core.model.WebCitation
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
@@ -468,349 +443,45 @@ fun ChatScreen(
                 val widePane = maxWidth >= 840.dp && state.canvas.isOpen
                 LaunchedEffect(widePane) { isWideCanvasPane = widePane }
 
-                Row(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .then(if (widePane) Modifier.weight(0.54f).fillMaxHeight() else Modifier.fillMaxSize()),
-                        contentAlignment = Alignment.TopCenter,
-                    ) {
-                        if (state.messages.isEmpty()) {
-                            ViviChatEmptyState(
-                                state = state,
-                                onEvent = viewModel::onEvent,
-                                onNavigateToProviders = onNavigateToProviders,
-                            )
-                        } else {
-                            val lastAssistantId = remember(state.messages) {
-                                state.messages.lastOrNull { it.role != MessageRole.USER }?.id
-                            }
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .widthIn(max = 760.dp)
-                                    .nestedScroll(userScrollDetector)
-                                    .testTag("chat_messages_list"),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                            ) {
-                                items(items = state.messages, key = { it.id }) { msg ->
-                                    val highlighted = findNeedle.isNotEmpty() && msg.text.contains(findNeedle, ignoreCase = true)
-                                    if (msg.role == MessageRole.USER) {
-                                        UserMessageRow(
-                                            message = msg,
-                                            highlighted = highlighted,
-                                            findQuery = findNeedle,
-                                            onLongPress = { selectedUserMessage = msg },
-                                            onOpenImage = { path, name -> viewingImage = path to name },
-                                            onUndoMemoryReceipt = { msgId, memId ->
-                                                viewModel.onEvent(ChatUiEvent.UndoMemoryReceipt(msgId, memId))
-                                            },
-                                        )
-                                    } else {
-                                        AssistantMessageRow(
-                                            message = msg,
-                                            highlighted = highlighted,
-                                            isLatestAssistant = msg.id == lastAssistantId,
-                                            isSpeaking = state.speakingMessageId == msg.id,
-                                            isGenerating = state.isGenerating,
-                                            showDeveloperMetrics = state.settings.showDeveloperMetrics,
-                                            findQuery = findNeedle,
-                                            liveActivitySteps = if (msg.isStreaming) state.turnActivitySteps else emptyList(),
-                                            activeTurnStartedAtMs = state.activeTurnStartedAtMs,
-                                            onCopy = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
-                                            onCopyTsv = { scope.launch { snackbarHostState.showSnackbar(tsvCopiedText) } },
-                                            onToggleSpeak = { target ->
-                                                if (state.speakingMessageId == target.id) {
-                                                    speechReader.stop()
-                                                } else {
-                                                    viewModel.onEvent(ChatUiEvent.SetSpeakingMessage(target.id))
-                                                    speechReader.read(
-                                                        target.id,
-                                                        com.nexo.vivigpt.core.common.stripFollowUpsBlock(target.text),
-                                                        state.settings.ttsRate,
-                                                    )
-                                                }
-                                            },
-                                            onToggleSave = { target ->
-                                                viewModel.onEvent(ChatUiEvent.ToggleSaveAnswer(target))
-                                                if (!target.isSaved) scope.launch { snackbarHostState.showSnackbar(savedText) }
-                                            },
-                                            onRegenerate = { id -> viewModel.onEvent(ChatUiEvent.RegenerateMessage(id)) },
-                                            onRetryWithModel = { id -> viewModel.onEvent(ChatUiEvent.OpenRetryWithModel(id)) },
-                                            onDeleteMessage = { id -> viewModel.onEvent(ChatUiEvent.DeleteMessage(id)) },
-                                            onSwitchVersion = { id, idx -> viewModel.onEvent(ChatUiEvent.SwitchAnswerVersion(id, idx)) },
-                                            onDigDeeper = { id ->
-                                                viewModel.onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
-                                                viewModel.onEvent(ChatUiEvent.RegenerateMessage(id))
-                                            },
-                                            onQuote = { snippet -> viewModel.onEvent(ChatUiEvent.SetQuoteSnippet(snippet)) },
-                                            onSendFollowUp = { prompt -> viewModel.onEvent(ChatUiEvent.SendMessage(overrideText = prompt)) },
-                                            onOpenUrl = { url ->
-                                                val domain = url.substringAfter("://", url).substringBefore('/')
-                                                viewModel.onEvent(
-                                                    ChatUiEvent.SetPreviewCitation(
-                                                        WebCitation(title = domain, url = url, domain = domain),
-                                                    ),
-                                                )
-                                            },
-                                            onOpenCitation = { citation -> viewModel.onEvent(ChatUiEvent.SetPreviewCitation(citation)) },
-                                            initialRichStateJson = state.richUiStatesByMessage[msg.id]?.get("__message__"),
-                                            onSaveRichUiState = { msgId, json ->
-                                                viewModel.onEvent(ChatUiEvent.SaveRichUiState(msgId, json))
-                                            },
-                                            onPinBlock = { title, md ->
-                                                viewModel.onEvent(ChatUiEvent.PinBlock(title, md))
-                                            },
-                                            onOpenCanvas = { lang, src ->
-                                                viewModel.onEvent(ChatUiEvent.OpenCanvas(lang, src))
-                                            },
-                                            onOpenImage = { path, name -> viewingImage = path to name },
-                                        )
-                                    }
-                                }
-                            }
-
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = showJumpToBottom,
-                                enter = fadeIn(),
-                                exit = fadeOut(),
-                                modifier = Modifier
-                                    .align(Alignment.BottomEnd)
-                                    .padding(end = 16.dp, bottom = 12.dp),
-                            ) {
-                                Box {
-                                    SmallFloatingActionButton(
-                                        onClick = {
-                                            autoFollowBottom = true
-                                            scope.launch { listState.animateScrollToItem(state.messages.lastIndex) }
-                                        },
-                                        shape = CircleShape,
-                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("jump_to_bottom_button"),
-                                    ) {
-                                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.nav_recent))
-                                    }
-                                    if (state.isGenerating && !autoFollowBottom) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(10.dp)
-                                                .align(Alignment.TopEnd)
-                                                .padding(1.dp)
-                                                .background(MaterialTheme.colorScheme.primary, CircleShape),
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (widePane) {
-                        CanvasWorkspacePane(
-                            canvas = state.canvas,
-                            onEvent = viewModel::onEvent,
-                            onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
-                            modifier = Modifier
-                                .weight(0.46f)
-                                .fillMaxHeight()
-                                .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                        )
-                    }
-                }
+                ChatMessageListPane(
+                    state = state,
+                    widePane = widePane,
+                    findNeedle = findNeedle,
+                    listState = listState,
+                    userScrollDetector = userScrollDetector,
+                    showJumpToBottom = showJumpToBottom,
+                    autoFollowBottom = autoFollowBottom,
+                    onSetAutoFollowBottom = { autoFollowBottom = it },
+                    viewModel = viewModel,
+                    speechReader = speechReader,
+                    scope = scope,
+                    snackbarHostState = snackbarHostState,
+                    copiedText = copiedText,
+                    tsvCopiedText = tsvCopiedText,
+                    savedText = savedText,
+                    onSelectUserMessage = { selectedUserMessage = it },
+                    onViewImage = { path, name -> viewingImage = path to name },
+                    onNavigateToProviders = onNavigateToProviders,
+                )
             }
         }
     }
 
-    if (state.isModelPickerOpen) {
-        ModelPickerSheet(
-            state = state,
-            onDismiss = { viewModel.onEvent(ChatUiEvent.SetModelPickerOpen(false)) },
-            onSelectModel = { provider, modelId -> viewModel.onEvent(ChatUiEvent.SelectModel(provider, modelId)) },
-            onEvent = viewModel::onEvent,
-            onManageLocalModels = onNavigateToLocalModels,
-        )
-    }
-
-    if (state.isSideQuestionOpen) {
-        SideQuestionSheet(
-            state = state,
-            onEvent = viewModel::onEvent,
-            onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
-        )
-    }
-
-    if (state.isPromptImproveOpen) {
-        PromptImproveSheet(state = state, onEvent = viewModel::onEvent)
-    }
-
-    selectedUserMessage?.let { target ->
-        UserMessageOptionsSheet(
-            text = target.text,
-            isGenerating = state.isGenerating,
-            onCopy = {
-                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                cm.setPrimaryClip(android.content.ClipData.newPlainText("ViviGPT", target.text))
-                scope.launch { snackbarHostState.showSnackbar(copiedText) }
-            },
-            onQuote = { viewModel.onEvent(ChatUiEvent.SetQuoteSnippet(target.text.take(140))) },
-            onRetry = { viewModel.onEvent(ChatUiEvent.RetryUserMessage(target)) },
-            onEditInComposer = { viewModel.onEvent(ChatUiEvent.PrefillPrompt(target.text)) },
-            onEditAndResend = { viewModel.onEvent(ChatUiEvent.OpenEditMessage(target)) },
-            onDelete = { viewModel.onEvent(ChatUiEvent.DeleteMessage(target.id)) },
-            onDismiss = { selectedUserMessage = null },
-        )
-    }
-
-    state.editingMessage?.let { target ->
-        EditMessageSheet(
-            message = target,
-            onDismiss = { viewModel.onEvent(ChatUiEvent.DismissEditMessage) },
-            onSubmit = { edited, keepAtt ->
-                viewModel.onEvent(ChatUiEvent.SubmitEditedMessage(edited, keepAtt))
-            },
-        )
-    }
-
-    if (state.retryTargetMessageId != null) {
-        ChatRetryDialog(
-            state = state,
-            onDismiss = { viewModel.onEvent(ChatUiEvent.DismissRetryWithModel) },
-            onRetryWith = { provider, modelId ->
-                viewModel.onEvent(ChatUiEvent.ExecuteRetryWithModel(provider, modelId))
-            },
-        )
-    }
-
-    state.harnessLimitDialog?.let { info ->
-        HarnessFreeLimitDialog(
-            info = info,
-            onDismiss = { viewModel.onEvent(ChatUiEvent.DismissHarnessLimit) },
-            onSwitchModel = { viewModel.onEvent(ChatUiEvent.SetModelPickerOpen(true)) },
-        )
-    }
-
-    if (state.isAgentsSheetOpen) {
-        ChatAgentsSheet(state = state, onEvent = viewModel::onEvent)
-    }
-
-    if (state.isSourcesLibraryOpen) {
-        ChatSourcesLibrarySheet(
-            citations = state.allSessionCitations,
-            onOpenCitation = { citation -> viewModel.onEvent(ChatUiEvent.SetPreviewCitation(citation)) },
-            onDismiss = { viewModel.onEvent(ChatUiEvent.SetSourcesLibraryOpen(false)) },
-        )
-    }
-
-    if (state.isPersonalizationDialogOpen) {
-        PersonalizationPickerDialog(
-            selectedId = state.settings.personalizationId,
-            onSelect = { presetId -> viewModel.onEvent(ChatUiEvent.SetPersonalization(presetId)) },
-            onDismiss = { viewModel.onEvent(ChatUiEvent.SetPersonalizationOpen(false)) },
-        )
-    }
-
-    viewingImage?.let { (imagePath, imageTitle) ->
-        FullscreenImageViewerDialog(
-            imagePath = imagePath,
-            title = imageTitle,
-            onDismiss = { viewingImage = null },
-            onShowMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
-        )
-    }
-
-    state.previewCitation?.let { citation ->
-        WebPreviewSheet(
-            citation = citation,
-            fetchPage = { url -> viewModel.fetchPreviewPage(url) },
-            onDismiss = { viewModel.onEvent(ChatUiEvent.SetPreviewCitation(null)) },
-        )
-    }
-
-    if (state.isContextDialogOpen) {
-        ContextPanelSheet(
-            state = state,
-            onCompactNow = { viewModel.onEvent(ChatUiEvent.CompactCurrentSession) },
-            onSelectAutoCompact = { tokens ->
-                viewModel.onEvent(ChatUiEvent.SendMessage(overrideText = "/autocompact $tokens"))
-            },
-            onDismiss = { viewModel.onEvent(ChatUiEvent.ToggleContextDialog(false)) },
-        )
-    }
-
-    if (state.canvas.isOpen && !isWideCanvasPane) {
-        CanvasWorkspaceSheet(
-            canvas = state.canvas,
-            onEvent = viewModel::onEvent,
-            onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
-        )
-    }
-
-    if (state.arena.isOpen) {
-        ChatArenaSheet(
-            state = state,
-            onEvent = viewModel::onEvent,
-        )
-    }
-
-    state.researchPlan?.let { plan ->
-        ResearchPlanDialog(
-            plan = plan,
-            onEvent = viewModel::onEvent,
-        )
-    }
-
-    if (state.isBranchTreeOpen) {
-        BranchTreeSheet(
-            state = state,
-            onEvent = viewModel::onEvent,
-        )
-    }
-
-    if (state.realtimeVoice.isOpen) {
-        RealtimeVoiceOverlay(
-            voiceState = state.realtimeVoice,
-            onInterruptOrToggleMute = {
-                if (state.realtimeVoice.phase == RealtimeVoicePhase.SPEAKING) {
-                    speechReader.stop()
-                    viewModel.onEvent(ChatUiEvent.InterruptRealtimeVoiceTts)
-                } else {
-                    viewModel.onEvent(ChatUiEvent.ToggleRealtimeVoiceMute)
-                }
-            },
-            onEndSession = {
-                voiceBridge.halt()
-                speechReader.stop()
-                viewModel.onEvent(ChatUiEvent.SetRealtimeVoiceOpen(false))
-            },
-        )
-    }
+    ChatScreenOverlays(
+        state = state,
+        viewModel = viewModel,
+        context = context,
+        scope = scope,
+        snackbarHostState = snackbarHostState,
+        copiedText = copiedText,
+        isWideCanvasPane = isWideCanvasPane,
+        selectedUserMessage = selectedUserMessage,
+        onClearSelectedUserMessage = { selectedUserMessage = null },
+        viewingImage = viewingImage,
+        onClearViewingImage = { viewingImage = null },
+        speechReader = speechReader,
+        voiceBridge = voiceBridge,
+        onNavigateToLocalModels = onNavigateToLocalModels,
+    )
 }
 
-private suspend fun LazyListState.scrollToBottom(lastIndex: Int) {
-    if (lastIndex < 0) return
-    scrollToItem(lastIndex)
-    val lastVisible = layoutInfo.visibleItemsInfo.firstOrNull { it.index == lastIndex } ?: return
-    val overflow = (lastVisible.offset + lastVisible.size) - layoutInfo.viewportEndOffset
-    if (overflow > 0) {
-        scrollBy(overflow.toFloat())
-    }
-}
-
-private val MarkdownLinkRegex = Regex("\\[([^]]+)]\\([^)]+\\)")
-private val MarkdownHeadingRegex = Regex("(?m)^#{1,6}\\s+")
-private val MarkdownBlockquoteRegex = Regex("(?m)^>\\s?")
-private val MarkdownFenceRegex = Regex("```[^\\n]*")
-private val MarkdownEmphasisRegex = Regex("[*_~`]+")
-
-private fun stripMarkdownForSearch(raw: String): String {
-    if (raw.isEmpty()) return raw
-    return raw
-        .replace(MarkdownFenceRegex, "")
-        .replace(MarkdownLinkRegex, "$1")
-        .replace(MarkdownHeadingRegex, "")
-        .replace(MarkdownBlockquoteRegex, "")
-        .replace(MarkdownEmphasisRegex, "")
-}

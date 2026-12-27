@@ -43,7 +43,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -428,91 +427,4 @@ fun WebAndVoiceSettingsScreen(
             }
         }
     }
-}
-
-@Composable
-private fun searchProviderLabel(provider: SearchProviderKind): String = when (provider) {
-    SearchProviderKind.KEYLESS -> stringResource(R.string.web_provider_keyless)
-    SearchProviderKind.TAVILY -> stringResource(R.string.web_provider_tavily)
-    SearchProviderKind.EXA -> stringResource(R.string.web_provider_exa)
-    SearchProviderKind.BRAVE -> stringResource(R.string.web_provider_brave)
-    SearchProviderKind.SERPER -> stringResource(R.string.web_provider_serper)
-    SearchProviderKind.SERPAPI -> stringResource(R.string.web_provider_serpapi)
-    SearchProviderKind.JINA -> stringResource(R.string.web_provider_jina)
-    SearchProviderKind.FIRECRAWL -> stringResource(R.string.web_provider_firecrawl)
-    SearchProviderKind.PERPLEXITY -> stringResource(R.string.web_provider_perplexity)
-}
-
-@Composable
-private fun SectionHeader(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    title: String,
-    subtitle: String,
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(22.dp),
-        )
-        Column {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ToggleRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    testTag: String,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.testTag(testTag),
-        )
-    }
-}
-
-@Composable
-private fun depthLabel(depth: SearchDepth): String = when (depth) {
-    SearchDepth.OFF -> stringResource(R.string.chat_search_depth_off)
-    SearchDepth.INSTANT -> stringResource(R.string.chat_search_depth_instant)
-    SearchDepth.AUTO -> stringResource(R.string.chat_search_depth_auto)
-    SearchDepth.DEEP -> stringResource(R.string.chat_search_depth_deep)
-    SearchDepth.DEEP_RESEARCH -> stringResource(R.string.chat_search_depth_research)
-    SearchDepth.MAX_RESEARCH -> stringResource(R.string.chat_search_depth_max)
 }

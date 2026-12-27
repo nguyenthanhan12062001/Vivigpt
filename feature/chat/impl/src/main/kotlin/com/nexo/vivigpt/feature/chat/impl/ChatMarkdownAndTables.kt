@@ -36,7 +36,6 @@ import androidx.compose.ui.text.LinkInteractionListener
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -49,8 +48,6 @@ import com.nexo.vivigpt.core.common.RichNode
 import com.nexo.vivigpt.core.common.parseMarkdownBlocks as coreParseMarkdownBlocks
 import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.model.WebCitation
-
-internal typealias MdBlockAlias = MdBlock
 
 internal fun parseMarkdownBlocks(raw: String): List<MdBlock> = coreParseMarkdownBlocks(raw)
 
@@ -72,7 +69,7 @@ internal fun MarkdownResponseBody(
     onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
     onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
 ) {
-    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val blocks = remember(markdown, isStreaming) { coreParseMarkdownBlocks(markdown, isStreaming = isStreaming) }
     val linkColor = MaterialTheme.colorScheme.primary
     val findHighlightBg = MaterialTheme.colorScheme.tertiaryContainer
     val quoteBarColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
@@ -102,42 +99,35 @@ internal fun MarkdownResponseBody(
                         2 -> MaterialTheme.typography.titleMedium
                         else -> MaterialTheme.typography.titleSmall
                     }
-                    Text(
-                        text = parseInlineMarkdown(
-                            text = block.text,
-                            textColor = textColor,
-                            linkColor = linkColor,
-                            citations = citations,
-                            onOpenUrl = onOpenUrl,
-                            onOpenCitation = onOpenCitation,
-                            findQuery = findQuery,
-                            findHighlightBg = findHighlightBg,
-                        ),
-                        style = style.copy(fontWeight = FontWeight.Bold),
-                        color = textColor,
+                    RichInlineText(
+                        text = block.text,
+                        textColor = textColor,
+                        linkColor = linkColor,
+                        style = style,
+                        fontWeight = FontWeight.Bold,
+                        isStreaming = isStreaming && isLastBlock,
+                        citations = citations,
+                        findQuery = findQuery,
+                        findHighlightBg = findHighlightBg,
+                        onOpenUrl = onOpenUrl,
+                        onOpenCitation = onOpenCitation,
                         modifier = if (req != null) Modifier.bringIntoViewRequester(req) else Modifier,
                     )
                 }
 
                 is MdBlock.Paragraph -> {
-                    val annotated = parseInlineMarkdown(
+                    RichInlineText(
                         text = block.text,
                         textColor = textColor,
                         linkColor = linkColor,
+                        style = MaterialTheme.typography.bodyLarge,
+                        isStreaming = isStreaming && isLastBlock,
+                        trailingCursorColor = if (isStreaming && isLastBlock) linkColor.copy(alpha = cursorAlpha) else null,
                         citations = citations,
-                        onOpenUrl = onOpenUrl,
-                        onOpenCitation = onOpenCitation,
                         findQuery = findQuery,
                         findHighlightBg = findHighlightBg,
-                    )
-                    Text(
-                        text = if (isStreaming && isLastBlock) {
-                            annotated.withStreamingCursor(linkColor.copy(alpha = cursorAlpha))
-                        } else {
-                            annotated
-                        },
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = textColor,
+                        onOpenUrl = onOpenUrl,
+                        onOpenCitation = onOpenCitation,
                     )
                 }
 
@@ -158,24 +148,18 @@ internal fun MarkdownResponseBody(
                                     color = textColor.copy(alpha = 0.72f),
                                     modifier = Modifier.widthIn(min = 16.dp),
                                 )
-                                val itemText = parseInlineMarkdown(
+                                RichInlineText(
                                     text = item.text,
                                     textColor = textColor,
                                     linkColor = linkColor,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    isStreaming = isStreaming && isLastItem,
+                                    trailingCursorColor = if (isStreaming && isLastItem) linkColor.copy(alpha = cursorAlpha) else null,
                                     citations = citations,
-                                    onOpenUrl = onOpenUrl,
-                                    onOpenCitation = onOpenCitation,
                                     findQuery = findQuery,
                                     findHighlightBg = findHighlightBg,
-                                )
-                                Text(
-                                    text = if (isStreaming && isLastItem) {
-                                        itemText.withStreamingCursor(linkColor.copy(alpha = cursorAlpha))
-                                    } else {
-                                        itemText
-                                    },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = textColor,
+                                    onOpenUrl = onOpenUrl,
+                                    onOpenCitation = onOpenCitation,
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -198,31 +182,37 @@ internal fun MarkdownResponseBody(
                                 .fillMaxHeight()
                                 .background(quoteBarColor),
                         )
-                        Text(
-                            text = parseInlineMarkdown(
-                                text = block.text,
-                                textColor = textColor.copy(alpha = 0.88f),
-                                linkColor = linkColor,
-                                citations = citations,
-                                onOpenUrl = onOpenUrl,
-                                onOpenCitation = onOpenCitation,
-                                findQuery = findQuery,
-                                findHighlightBg = findHighlightBg,
-                            ),
+                        RichInlineText(
+                            text = block.text,
+                            textColor = textColor.copy(alpha = 0.88f),
+                            linkColor = linkColor,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = textColor.copy(alpha = 0.88f),
+                            isStreaming = isStreaming && isLastBlock,
+                            citations = citations,
+                            findQuery = findQuery,
+                            findHighlightBg = findHighlightBg,
+                            onOpenUrl = onOpenUrl,
+                            onOpenCitation = onOpenCitation,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         )
                     }
                 }
 
-                MdBlock.HorizontalRule -> {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 4.dp),
-                        color = textColor.copy(alpha = 0.14f),
-                    )
+                is MdBlock.MathBlock -> {
+                    if (block.isComplete) {
+                        ViviLatexDisplayView(
+                            latex = block.latex,
+                            inkColor = textColor,
+                            showCardSurface = true,
+                            modifier = Modifier.padding(vertical = 2.dp),
+                        )
+                    }
                 }
 
+                is MdBlock.HorizontalRule -> HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = textColor.copy(alpha = 0.14f),
+                )
                 is MdBlock.CodeBlock -> {
                     if (isPreviewableArtifactLanguage(block.language)) {
                         ArtifactPreviewCard(
@@ -274,17 +264,37 @@ internal fun MarkdownResponseBody(
     }
 }
 
-private fun AnnotatedString.withStreamingCursor(cursorColor: Color): AnnotatedString =
-    buildAnnotatedString {
-        append(this@withStreamingCursor)
-        withStyle(SpanStyle(color = cursorColor, fontWeight = FontWeight.Bold)) {
-            append(" ▏")
-        }
-    }
-
 private val INLINE_TOKEN_REGEX = Regex(
     """(`[^`\n]+`)|(\[([^\]\n]+)\]\((https?://[^\s)\n]+)\))|(\[(\d{1,2})\])|(https?://[^\s<>()\n]+)|(\*\*[^*\n]+\*\*)|(__[^_\n]+__)|(~~[^~\n]+~~)|(\*[^*\n]+\*)|(_[^_\n]+_)""",
 )
+
+internal fun parseInlineMarkdownWithMath(
+    text: String,
+    textColor: Color,
+    linkColor: Color = Color(0xFF6B7CFF),
+    citations: List<WebCitation> = emptyList(),
+    onOpenUrl: (String) -> Unit = {},
+    onOpenCitation: (WebCitation) -> Unit = {},
+    findQuery: String = "",
+    findHighlightBg: Color = Color(0x44FFD54F),
+    isStreaming: Boolean = false,
+): InlineMarkdownResult {
+    val (maskedText, mathFormulas) = maskInlineMathForMarkdown(text, isStreaming = isStreaming)
+    val parsed = buildAnnotatedString {
+        appendFormattedSpan(
+            text = maskedText,
+            textColor = textColor,
+            linkColor = linkColor,
+            citations = citations,
+            onOpenUrl = onOpenUrl,
+            onOpenCitation = onOpenCitation,
+            mathFormulas = mathFormulas,
+        )
+    }
+    val needle = findQuery.trim()
+    val finalText = if (needle.isEmpty()) parsed else applyFindHighlight(parsed, needle, findHighlightBg, textColor)
+    return InlineMarkdownResult(annotated = finalText, mathFormulas = mathFormulas)
+}
 
 internal fun parseInlineMarkdown(
     text: String,
@@ -307,8 +317,7 @@ internal fun parseInlineMarkdown(
         )
     }
     val needle = findQuery.trim()
-    if (needle.isEmpty()) return parsed
-    return applyFindHighlight(parsed, needle, findHighlightBg, textColor)
+    return if (needle.isEmpty()) parsed else applyFindHighlight(parsed, needle, findHighlightBg, textColor)
 }
 
 private fun AnnotatedString.Builder.appendFormattedSpan(
@@ -318,11 +327,12 @@ private fun AnnotatedString.Builder.appendFormattedSpan(
     citations: List<WebCitation>,
     onOpenUrl: (String) -> Unit,
     onOpenCitation: (WebCitation) -> Unit,
+    mathFormulas: List<String> = emptyList(),
 ) {
     var cursor = 0
     for (match in INLINE_TOKEN_REGEX.findAll(text)) {
         if (match.range.first > cursor) {
-            append(text.substring(cursor, match.range.first))
+            appendTextWithMathSentinels(text.substring(cursor, match.range.first), mathFormulas)
         }
         val token = match.value
         when {
@@ -356,7 +366,7 @@ private fun AnnotatedString.Builder.appendFormattedSpan(
                         },
                     ),
                 ) {
-                    appendFormattedSpan(label, linkColor, linkColor, citations, onOpenUrl, onOpenCitation)
+                    appendFormattedSpan(label, linkColor, linkColor, citations, onOpenUrl, onOpenCitation, mathFormulas)
                 }
             }
             match.groups[5] != null -> {
@@ -413,6 +423,7 @@ private fun AnnotatedString.Builder.appendFormattedSpan(
                         citations,
                         onOpenUrl,
                         onOpenCitation,
+                        mathFormulas,
                     )
                 }
             }
@@ -430,6 +441,7 @@ private fun AnnotatedString.Builder.appendFormattedSpan(
                         citations,
                         onOpenUrl,
                         onOpenCitation,
+                        mathFormulas,
                     )
                 }
             }
@@ -443,15 +455,16 @@ private fun AnnotatedString.Builder.appendFormattedSpan(
                         citations,
                         onOpenUrl,
                         onOpenCitation,
+                        mathFormulas,
                     )
                 }
             }
-            else -> append(token)
+            else -> appendTextWithMathSentinels(token, mathFormulas)
         }
         cursor = match.range.last + 1
     }
     if (cursor < text.length) {
-        append(text.substring(cursor))
+        appendTextWithMathSentinels(text.substring(cursor), mathFormulas)
     }
 }
 
