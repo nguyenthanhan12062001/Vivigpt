@@ -5,16 +5,20 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.nexo.vivigpt.core.common.ContextHygiene
+import com.nexo.vivigpt.core.common.LocalRagEngine
 import com.nexo.vivigpt.core.common.MemoryAutoExtractor
 import com.nexo.vivigpt.core.common.ModelPricing
 import com.nexo.vivigpt.core.common.SearchPassages
 import com.nexo.vivigpt.core.common.SettingsJsonCodecs
+import com.nexo.vivigpt.core.common.SmartAutoRouter
 import com.nexo.vivigpt.core.common.UserQuoteFormatter
+import com.nexo.vivigpt.core.common.stripFollowUpsBlock
 import com.nexo.vivigpt.core.data.ChatRepository
 import com.nexo.vivigpt.core.data.LocalModelRepository
 import com.nexo.vivigpt.core.data.MemoryRepository
 import com.nexo.vivigpt.core.data.SettingsRepository
 import com.nexo.vivigpt.core.data.UsageRepository
+import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.llm.AiGateway
 import com.nexo.vivigpt.core.llm.AiGatewayException
 import com.nexo.vivigpt.core.llm.LlmStreamEvent
@@ -24,6 +28,7 @@ import com.nexo.vivigpt.core.model.AppSettingsState
 import com.nexo.vivigpt.core.model.ChatAgentProfile
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.ChatTurnMetrics
+import com.nexo.vivigpt.core.model.DefaultModelCatalog
 import com.nexo.vivigpt.core.model.MessageRole
 import com.nexo.vivigpt.core.model.PendingAttachment
 import com.nexo.vivigpt.core.model.QueueEntry
@@ -42,6 +47,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -84,6 +90,11 @@ class ChatViewModel(
     private var todosJob: Job? = null
     private var generationJob: Job? = null
     private var sideQuestionJob: Job? = null
+    private var arenaJob: Job? = null
+    private var canvasJob: Job? = null
+    private val richStatesJobs = mutableMapOf<String, Job>()
+    private val richSaveDebounceJobs = mutableMapOf<String, Job>()
+    private val tempDocChunks = mutableMapOf<String, MutableList<Pair<String, String>>>()
 
     init {
         viewModelScope.launch {
@@ -111,6 +122,7 @@ class ChatViewModel(
                 }
                 val currentSession = sessions.firstOrNull { it.id == _uiState.value.sessionId }
                 val kiloCatalog = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson)
+                val discoveredGemini = SettingsJsonCodecs.decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson)
                 val modelsDevMap = SettingsJsonCodecs.decodeModelsDevMap(settings.modelsDevJson)
                 val visibilityPrefs = SettingsJsonCodecs.decodeModelVisibility(settings.modelVisibilityJson)
                 val chatAgents = SettingsJsonCodecs.decodeChatAgents(settings.chatAgentsJson)
@@ -120,6 +132,7 @@ class ChatViewModel(
                         localModels = localModels,
                         savedAnswers = saved,
                         kiloCatalogModels = kiloCatalog,
+                        discoveredGeminiModels = discoveredGemini,
                         modelsDevMap = modelsDevMap,
                         visibilityPrefs = visibilityPrefs,
                         chatAgents = chatAgents,
@@ -214,6 +227,10 @@ class ChatViewModel(
             }
             is ChatUiEvent.NavigateFindMatch -> navigateFindMatch(event.delta)
             is ChatUiEvent.ToggleSaveAnswer -> viewModelScope.launch {
+                if (_uiState.value.isTemporaryChat) {
+                    _effects.send(ChatEffect.ShowMessage("Temporary chat cannot bookmark answers"))
+                    return@launch
+                }
                 val sid = _uiState.value.sessionId ?: return@launch
                 chatRepository.toggleSaveAnswer(sid, event.message)
             }
@@ -285,6 +302,10 @@ class ChatViewModel(
             is ChatUiEvent.ToggleContextDialog -> _uiState.update { it.copy(isContextDialogOpen = event.open) }
             is ChatUiEvent.ToggleTodoStatus -> toggleTodoStatus(event.todoId)
             ChatUiEvent.ClearTodos -> viewModelScope.launch {
+                if (_uiState.value.isTemporaryChat) {
+                    _uiState.update { it.copy(todos = emptyList()) }
+                    return@launch
+                }
                 _uiState.value.sessionId?.let { chatRepository.saveTodos(it, emptyList()) }
             }
             is ChatUiEvent.SetPreviewCitation -> _uiState.update { it.copy(previewCitation = event.citation) }
@@ -311,15 +332,139 @@ class ChatViewModel(
             is ChatUiEvent.SaveAgent -> saveAgent(event.profile)
             is ChatUiEvent.DeleteAgent -> deleteAgent(event.agentId)
             is ChatUiEvent.UndoMemoryReceipt -> undoMemoryReceipt(event.messageId, event.memoryId)
+            is ChatUiEvent.ToggleTemporaryChat -> {
+                val target = event.enabled ?: !_uiState.value.isTemporaryChat
+                stopGeneration()
+                messagesJob?.cancel()
+                todosJob?.cancel()
+                richStatesJobs.values.forEach { it.cancel() }
+                richStatesJobs.clear()
+                tempDocChunks.clear()
+                if (target) {
+                    _uiState.update {
+                        it.copy(
+                            sessionId = null,
+                            sessionTitle = "",
+                            messages = emptyList(),
+                            todos = emptyList(),
+                            isPinned = false,
+                            compactionSummary = "",
+                            sessionInputTokens = 0L,
+                            sessionOutputTokens = 0L,
+                            sessionCachedTokens = 0L,
+                            richUiStatesByMessage = emptyMap(),
+                            isTemporaryChat = true,
+                        )
+                    }
+                } else {
+                    _uiState.update {
+                        it.copy(
+                            isTemporaryChat = false,
+                            messages = emptyList(),
+                            todos = emptyList(),
+                            richUiStatesByMessage = emptyMap(),
+                        )
+                    }
+                    observeSession(null)
+                }
+            }
             is ChatUiEvent.ReceiveSharedContent -> handleSharedContent(
                 text = event.text,
                 attachment = event.attachment,
                 startNewChat = event.startNewChat,
             )
+            is ChatUiEvent.SaveRichUiState -> handleSaveRichUiState(event.messageId, event.stateJson)
+            is ChatUiEvent.PinBlock -> handlePinBlock(event.title, event.markdown)
+            is ChatUiEvent.OpenCanvas -> openCanvas(event.language, event.source, event.title)
+            ChatUiEvent.CloseCanvas -> _uiState.update { it.copy(canvas = it.canvas.copy(isOpen = false)) }
+            is ChatUiEvent.SetCanvasTab -> _uiState.update { it.copy(canvas = it.canvas.copy(activeTab = event.tab)) }
+            is ChatUiEvent.UpdateCanvasSource -> _uiState.update { it.copy(canvas = it.canvas.copy(source = event.source)) }
+            is ChatUiEvent.SelectCanvasVersion -> _uiState.update { st ->
+                val ver = st.canvas.versions.getOrNull(event.index) ?: return@update st
+                st.copy(canvas = st.canvas.copy(activeVersionIndex = event.index, source = ver.source))
+            }
+            is ChatUiEvent.ApplyCanvasAiAction -> applyCanvasAiAction(event.instruction)
+            is ChatUiEvent.OpenArena -> openArena(event.initialPrompt)
+            ChatUiEvent.CloseArena -> {
+                arenaJob?.cancel()
+                _uiState.update { it.copy(arena = it.arena.copy(isOpen = false, isRunning = false)) }
+            }
+            is ChatUiEvent.SetArenaPrompt -> _uiState.update { it.copy(arena = it.arena.copy(prompt = event.prompt)) }
+            is ChatUiEvent.SelectArenaModels -> _uiState.update {
+                it.copy(
+                    arena = it.arena.copy(
+                        providerA = event.providerA,
+                        modelA = event.modelA,
+                        providerB = event.providerB,
+                        modelB = event.modelB,
+                    ),
+                )
+            }
+            ChatUiEvent.RunArenaComparison -> runArenaComparison()
+            ChatUiEvent.StopArenaComparison -> {
+                arenaJob?.cancel()
+                _uiState.update { it.copy(arena = it.arena.copy(isRunning = false)) }
+            }
+            is ChatUiEvent.PickArenaWinner -> pickArenaWinner(event.side)
+            ChatUiEvent.DismissResearchPlan -> _uiState.update { it.copy(researchPlan = null) }
+            is ChatUiEvent.UpdateResearchPlanQueries -> _uiState.update {
+                it.copy(researchPlan = it.researchPlan?.copy(subQueries = event.queries))
+            }
+            ChatUiEvent.ApproveResearchPlan -> approveResearchPlan()
+            is ChatUiEvent.SetBranchTreeOpen -> _uiState.update { it.copy(isBranchTreeOpen = event.open) }
+            is ChatUiEvent.ForkFromMessage -> forkSession(
+                sourceSessionId = _uiState.value.sessionId ?: "",
+                upToMessageId = event.messageId,
+            )
+            is ChatUiEvent.SetRealtimeVoiceOpen -> _uiState.update {
+                it.copy(
+                    realtimeVoice = if (event.open) {
+                        RealtimeVoiceState(isOpen = true, phase = RealtimeVoicePhase.LISTENING)
+                    } else {
+                        RealtimeVoiceState(isOpen = false)
+                    },
+                )
+            }
+            is ChatUiEvent.UpdateRealtimeVoiceTranscript -> _uiState.update {
+                it.copy(realtimeVoice = it.realtimeVoice.copy(liveTranscript = event.transcript))
+            }
+            is ChatUiEvent.UpdateRealtimeVoiceAmplitude -> _uiState.update {
+                it.copy(realtimeVoice = it.realtimeVoice.copy(amplitude = event.amplitude))
+            }
+            is ChatUiEvent.SendRealtimeVoiceTurn -> sendRealtimeVoiceTurn(event.transcript)
+            ChatUiEvent.InterruptRealtimeVoiceTts -> viewModelScope.launch {
+                _effects.send(ChatEffect.StopSpeaking)
+                _uiState.update {
+                    it.copy(
+                        realtimeVoice = it.realtimeVoice.copy(
+                            phase = if (it.realtimeVoice.isMuted) RealtimeVoicePhase.IDLE else RealtimeVoicePhase.LISTENING,
+                        ),
+                    )
+                }
+            }
+            ChatUiEvent.ToggleRealtimeVoiceMute -> _uiState.update { st ->
+                val nextMuted = !st.realtimeVoice.isMuted
+                val nextPhase = when {
+                    nextMuted && st.realtimeVoice.phase == RealtimeVoicePhase.LISTENING -> RealtimeVoicePhase.IDLE
+                    !nextMuted && st.realtimeVoice.phase == RealtimeVoicePhase.IDLE -> RealtimeVoicePhase.LISTENING
+                    else -> st.realtimeVoice.phase
+                }
+                st.copy(
+                    realtimeVoice = st.realtimeVoice.copy(
+                        isMuted = nextMuted,
+                        phase = nextPhase,
+                    ),
+                )
+            }
+            is ChatUiEvent.RunScheduledReminderPrompt -> runScheduledReminderPrompt(event.prompt, event.reminderText)
         }
     }
 
     private fun deleteMessage(messageId: String) {
+        if (_uiState.value.isTemporaryChat) {
+            _uiState.update { st -> st.copy(messages = st.messages.filterNot { it.id == messageId }) }
+            return
+        }
         val sid = _uiState.value.sessionId ?: return
         viewModelScope.launch {
             chatRepository.deleteMessage(sid, messageId)
@@ -452,6 +597,8 @@ class ChatViewModel(
     private fun observeSession(sessionId: String?) {
         messagesJob?.cancel()
         todosJob?.cancel()
+        richStatesJobs.values.forEach { it.cancel() }
+        richStatesJobs.clear()
         val matched = chatRepository.sessions.value.firstOrNull { it.id == sessionId }
         _uiState.update {
             it.copy(
@@ -464,6 +611,7 @@ class ChatViewModel(
                 sessionCachedTokens = matched?.totalCachedTokens ?: 0L,
                 messages = emptyList(),
                 todos = emptyList(),
+                richUiStatesByMessage = emptyMap(),
                 isGenerating = false,
                 isSearchingWeb = false,
                 isFindBarOpen = false,
@@ -507,6 +655,17 @@ class ChatViewModel(
                     list
                 }
                 _uiState.update { it.copy(messages = sanitizedList) }
+                sanitizedList.filter { it.role != MessageRole.USER }.forEach { assistantMsg ->
+                    if (assistantMsg.id !in richStatesJobs) {
+                        richStatesJobs[assistantMsg.id] = viewModelScope.launch {
+                            chatRepository.observeRichUiStates(assistantMsg.id).collectLatest { stateMap ->
+                                _uiState.update { st ->
+                                    st.copy(richUiStatesByMessage = st.richUiStatesByMessage + (assistantMsg.id to stateMap))
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         todosJob = viewModelScope.launch {
@@ -587,8 +746,8 @@ class ChatViewModel(
                     ChatCommandHelper.buildDoctorReport(_uiState.value, webGroundingBridge != null)
                 }
                 viewModelScope.launch {
-                    val sid = ensureSessionExists(raw.lowercase())
-                    chatRepository.saveMessage(
+                    val sid = ensureOrTempSessionId(raw.lowercase())
+                    persistOrUpdateMessage(
                         sid,
                         ChatMessage(
                             id = UUID.randomUUID().toString(),
@@ -597,6 +756,7 @@ class ChatViewModel(
                             modelDisplayName = "ViviGPT Diagnostics",
                             createdAtMs = System.currentTimeMillis(),
                         ),
+                        insert = true,
                     )
                 }
                 return true
@@ -604,6 +764,23 @@ class ChatViewModel(
             raw.equals("/agents", ignoreCase = true) -> {
                 if (clearComposer) _uiState.update { it.copy(composerText = "") }
                 _uiState.update { it.copy(isAgentsSheetOpen = true) }
+                return true
+            }
+            raw.equals("/arena", ignoreCase = true) || raw.startsWith("/arena ", ignoreCase = true) -> {
+                val prompt = raw.removePrefix("/arena").trim()
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                openArena(prompt)
+                return true
+            }
+            raw.equals("/voice", ignoreCase = true) -> {
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                onEvent(ChatUiEvent.SetRealtimeVoiceOpen(true))
+                return true
+            }
+            raw.startsWith("/imagine", ignoreCase = true) -> {
+                val imgPrompt = raw.removePrefix("/imagine").trim()
+                if (clearComposer) _uiState.update { it.copy(composerText = "") }
+                handleImagineCommand(imgPrompt)
                 return true
             }
             raw.equals("/cost", ignoreCase = true) || raw.equals("/context", ignoreCase = true) -> {
@@ -630,7 +807,7 @@ class ChatViewModel(
                 val reminderRaw = raw.removePrefix("/remind").trim()
                 if (reminderRaw.isNotEmpty()) {
                     viewModelScope.launch {
-                        val sid = ensureSessionExists(reminderRaw.take(42))
+                        val sid = ensureOrTempSessionId(reminderRaw.take(42))
                         val parsed = com.nexo.vivigpt.core.common.ReminderTimeResolver.parseQuickCommand(reminderRaw)
                         if (parsed != null) {
                             val (triggerMs, repeat, cleanText) = parsed
@@ -640,15 +817,11 @@ class ChatViewModel(
                                 triggerAtMs = triggerMs,
                                 repeat = repeat,
                                 enabled = true,
-                                sessionId = sid,
+                                sessionId = if (_uiState.value.isTemporaryChat) null else sid,
                                 createdAtMs = System.currentTimeMillis(),
                             )
-                            val current = com.nexo.vivigpt.core.common.SettingsJsonCodecs.decodeReminders(
-                                _uiState.value.settings.remindersJson,
-                            )
-                            settingsRepository.setRemindersJson(
-                                com.nexo.vivigpt.core.common.SettingsJsonCodecs.encodeReminders(current + record),
-                            )
+                            val current = SettingsJsonCodecs.decodeReminders(_uiState.value.settings.remindersJson)
+                            settingsRepository.setRemindersJson(SettingsJsonCodecs.encodeReminders(current + record))
                             appContext?.let { ctx ->
                                 com.nexo.vivigpt.core.data.ViviReminderScheduler.schedule(ctx, record)
                             }
@@ -657,7 +830,11 @@ class ChatViewModel(
                                 content = cleanText,
                                 status = TodoStatus.PENDING,
                             )
-                            chatRepository.saveTodos(sid, updatedTodos)
+                            if (_uiState.value.isTemporaryChat) {
+                                _uiState.update { it.copy(todos = updatedTodos) }
+                            } else {
+                                chatRepository.saveTodos(sid, updatedTodos)
+                            }
                             val label = com.nexo.vivigpt.core.common.ReminderTimeResolver.formatTimestamp(triggerMs)
                             _effects.send(ChatEffect.ShowMessage("Reminder scheduled ($label): $cleanText"))
                         }
@@ -669,7 +846,7 @@ class ChatViewModel(
             raw.startsWith("/tools", ignoreCase = true) -> {
                 val query = raw.removePrefix("/tools").trim()
                 viewModelScope.launch {
-                    val sid = ensureSessionExists("Tools")
+                    val sid = ensureOrTempSessionId("Tools")
                     val results = com.nexo.vivigpt.core.common.ViviToolCatalog.search(query, limit = 12)
                     val report = buildString {
                         appendLine("## Available Tools (/tools${if (query.isNotEmpty()) " $query" else ""})")
@@ -682,7 +859,7 @@ class ChatViewModel(
                             appendLine("- **`${t.name}`** *($flags)* — ${t.summary}")
                         }
                     }
-                    chatRepository.saveMessage(
+                    persistOrUpdateMessage(
                         sid,
                         ChatMessage(
                             id = UUID.randomUUID().toString(),
@@ -691,6 +868,7 @@ class ChatViewModel(
                             modelDisplayName = "ViviGPT Tools",
                             createdAtMs = System.currentTimeMillis(),
                         ),
+                        insert = true,
                     )
                 }
                 if (clearComposer) _uiState.update { it.copy(composerText = "") }
@@ -699,7 +877,7 @@ class ChatViewModel(
             raw.startsWith("/recall", ignoreCase = true) -> {
                 val query = raw.removePrefix("/recall").trim()
                 viewModelScope.launch {
-                    val sid = ensureSessionExists("Chat Recall")
+                    val sid = ensureOrTempSessionId("Chat Recall")
                     val hits = com.nexo.vivigpt.core.common.ChatRecallEngine.rankSessions(
                         query = query,
                         sessions = chatRepository.sessions.value,
@@ -715,7 +893,7 @@ class ChatViewModel(
                             }
                         }
                     }
-                    chatRepository.saveMessage(
+                    persistOrUpdateMessage(
                         sid,
                         ChatMessage(
                             id = UUID.randomUUID().toString(),
@@ -724,6 +902,7 @@ class ChatViewModel(
                             modelDisplayName = "ViviGPT Recall",
                             createdAtMs = System.currentTimeMillis(),
                         ),
+                        insert = true,
                     )
                 }
                 if (clearComposer) _uiState.update { it.copy(composerText = "") }
@@ -766,13 +945,17 @@ class ChatViewModel(
                 val body = raw.removePrefix(if (isGoal) "/goal" else "/plan").trim()
                     .ifBlank { if (isGoal) "Set clear session goals" else "Break down next steps" }
                 viewModelScope.launch {
-                    val sid = ensureSessionExists(body.take(42))
+                    val sid = ensureOrTempSessionId(body.take(42))
                     val steps = listOf(
                         TodoItem(UUID.randomUUID().toString(), body, TodoStatus.IN_PROGRESS),
                         TodoItem(UUID.randomUUID().toString(), "Verify key facts & trade-offs", TodoStatus.PENDING),
                         TodoItem(UUID.randomUUID().toString(), "Finalize concise summary", TodoStatus.PENDING),
                     )
-                    chatRepository.saveTodos(sid, steps)
+                    if (_uiState.value.isTemporaryChat) {
+                        _uiState.update { it.copy(todos = steps) }
+                    } else {
+                        chatRepository.saveTodos(sid, steps)
+                    }
                 }
                 if (clearComposer) _uiState.update { it.copy(composerText = "") }
                 dispatchPromptInternal(
@@ -845,10 +1028,47 @@ class ChatViewModel(
         return created
     }
 
+    private suspend fun ensureOrTempSessionId(titleHint: String): String {
+        if (_uiState.value.isTemporaryChat) return "temp_session"
+        return ensureSessionExists(titleHint)
+    }
+
+    private suspend fun persistOrUpdateMessage(
+        sessionId: String,
+        message: ChatMessage,
+        insert: Boolean = false,
+    ) {
+        if (_uiState.value.isTemporaryChat || sessionId == "temp_session") {
+            _uiState.update { st ->
+                val exists = st.messages.any { it.id == message.id }
+                val nextList = if (insert || !exists) {
+                    st.messages + message
+                } else {
+                    st.messages.map { if (it.id == message.id) message else it }
+                }
+                st.copy(messages = nextList)
+            }
+            return
+        }
+        if (insert) {
+            chatRepository.saveMessage(sessionId, message)
+        } else {
+            chatRepository.updateMessage(sessionId, message)
+        }
+    }
+
+    private suspend fun persistSessionGenerating(sessionId: String, generating: Boolean) {
+        if (_uiState.value.isTemporaryChat || sessionId == "temp_session") return
+        chatRepository.setSessionGenerating(sessionId, generating)
+    }
+
     private fun dispatchPromptInternal(
         raw: String,
         customAttachments: List<PendingAttachment>? = null,
         customQuote: String? = null,
+        skipResearchPlan: Boolean = false,
+        customSearchQueries: List<String> = emptyList(),
+        onVoiceReplyReady: ((String, String) -> Unit)? = null,
     ) {
         val state = _uiState.value
         val quote = customQuote ?: state.quotedSnippet
@@ -859,19 +1079,45 @@ class ChatViewModel(
             append(raw)
         }
 
+        if (!skipResearchPlan &&
+            webGroundingBridge != null &&
+            state.settings.activeProvider != AiProviderKind.LOCAL_GGUF &&
+            state.settings.searchDepth in setOf(SearchDepth.DEEP_RESEARCH, SearchDepth.MAX_RESEARCH)
+        ) {
+            val queries = ChatSmartFeaturesHelper.buildDefaultResearchSubQueries(raw)
+            if (queries.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        composerText = if (customAttachments == null) "" else it.composerText,
+                        researchPlan = ResearchPlanState(originalPrompt = effectivePrompt, subQueries = queries),
+                    )
+                }
+                return
+            }
+        }
+
         generationJob?.cancel()
         generationJob = viewModelScope.launch {
-            val sid = state.sessionId ?: chatRepository.createSession(
-                title = raw.take(42),
-                provider = state.settings.activeProvider,
-            ).also { observeSession(it) }
+            val isTemp = state.isTemporaryChat
+            val sid = if (isTemp) {
+                "temp_session"
+            } else {
+                state.sessionId ?: chatRepository.createSession(
+                    title = raw.take(42),
+                    provider = state.settings.activeProvider,
+                ).also { observeSession(it) }
+            }
 
             var savedMemReceiptText: String? = null
             var savedMemReceiptId: String? = null
-            if (state.settings.memoryEnabled) {
+            if (state.settings.memoryEnabled && !isTemp) {
                 val extracted = MemoryAutoExtractor.extract(raw)
                 if (extracted != null) {
-                    val inserted = memoryRepository.addMemory(extracted.content, extracted.category)
+                    val inserted = memoryRepository.addMemory(
+                        content = extracted.content,
+                        category = extracted.category,
+                        sourceSessionId = sid,
+                    )
                     if (inserted != null) {
                         savedMemReceiptText = inserted.content
                         savedMemReceiptId = inserted.id
@@ -884,6 +1130,18 @@ class ChatViewModel(
                 if (usedIds.isNotEmpty()) memoryRepository.recordMemoryUsage(usedIds)
             }
 
+            pendingPayloads.filter { !it.isImage && it.extractedText.length > 1_200 }.forEach { doc ->
+                val chunks = LocalRagEngine.chunkDocument(doc.extractedText)
+                if (chunks.isNotEmpty()) {
+                    if (isTemp) {
+                        val list = tempDocChunks.getOrPut(sid) { mutableListOf() }
+                        chunks.forEachIndexed { idx, chunk -> list.add("${doc.displayName} #${idx + 1}" to chunk) }
+                    } else {
+                        chatRepository.saveDocChunks(sid, doc.displayName, chunks)
+                    }
+                }
+            }
+
             // Auto-compact if explicit token threshold or default char threshold exceeded
             val estHistoryTokens = state.messages.sumOf { ContextHygiene.estimateTokenCount(it.text, it.attachments.size) }
             val hitCustomThreshold = state.settings.autoCompactTokens > 0 && estHistoryTokens >= state.settings.autoCompactTokens
@@ -891,7 +1149,7 @@ class ChatViewModel(
             if ((hitCustomThreshold || hitDefaultThreshold) && state.compactionSummary.isBlank() && state.messages.size >= 4) {
                 val autoSummary = ChatCommandHelper.buildHeuristicSummary(state.compactionSummary, state.messages)
                 if (autoSummary.isNotBlank()) {
-                    chatRepository.setCompactionSummary(sid, autoSummary)
+                    if (!isTemp) chatRepository.setCompactionSummary(sid, autoSummary)
                     _uiState.update { it.copy(compactionSummary = autoSummary) }
                     _effects.send(ChatEffect.ShowMessage("Context auto-compacted to stay within limits"))
                 }
@@ -938,7 +1196,7 @@ class ChatViewModel(
             val staleStreaming = state.messages.filter { it.isStreaming }
             staleStreaming.forEach { stale ->
                 runCatching {
-                    chatRepository.updateMessage(
+                    persistOrUpdateMessage(
                         sid,
                         stale.copy(
                             isStreaming = false,
@@ -947,9 +1205,9 @@ class ChatViewModel(
                     )
                 }
             }
-            chatRepository.saveMessage(sid, userMsg)
-            chatRepository.saveMessage(sid, placeholderAssistant)
-            chatRepository.setSessionGenerating(sid, true)
+            persistOrUpdateMessage(sid, userMsg, insert = true)
+            persistOrUpdateMessage(sid, placeholderAssistant, insert = true)
+            persistSessionGenerating(sid, true)
 
             streamIntoAssistantMessage(
                 sessionId = sid,
@@ -957,11 +1215,14 @@ class ChatViewModel(
                 history = state.messages,
                 prompt = effectivePrompt,
                 attachments = pendingPayloads,
+                customSearchQueries = customSearchQueries,
+                onVoiceReplyReady = onVoiceReplyReady,
             )
         }
     }
 
     private fun undoMemoryReceipt(messageId: String, memoryId: String) {
+        if (_uiState.value.isTemporaryChat) return
         val sid = _uiState.value.sessionId ?: return
         viewModelScope.launch {
             memoryRepository.deleteMemory(memoryId)
@@ -972,7 +1233,7 @@ class ChatViewModel(
 
     private fun regenerateAssistantMessage(messageId: String, overrideSettings: AppSettingsState?) {
         val state = _uiState.value
-        val sid = state.sessionId ?: return
+        val sid = if (state.isTemporaryChat) "temp_session" else (state.sessionId ?: return)
         if (state.isGenerating) return
         val snapshot = state.messages.toList()
         val index = snapshot.indexOfFirst { it.id == messageId }
@@ -1012,8 +1273,8 @@ class ChatViewModel(
                 turnMetrics = null,
             )
             try {
-                chatRepository.setSessionGenerating(sid, true)
-                chatRepository.updateMessage(sid, streamingCopy)
+                persistSessionGenerating(sid, true)
+                persistOrUpdateMessage(sid, streamingCopy)
                 streamIntoAssistantMessage(
                     sessionId = sid,
                     assistantMessage = streamingCopy,
@@ -1026,7 +1287,7 @@ class ChatViewModel(
                 throw ce
             } catch (e: Exception) {
                 runCatching {
-                    chatRepository.updateMessage(
+                    persistOrUpdateMessage(
                         sid,
                         streamingCopy.copy(
                             text = mapGatewayError(e),
@@ -1039,7 +1300,7 @@ class ChatViewModel(
                             ),
                         ),
                     )
-                    chatRepository.setSessionGenerating(sid, false)
+                    persistSessionGenerating(sid, false)
                 }
                 _uiState.update {
                     it.copy(
@@ -1062,9 +1323,39 @@ class ChatViewModel(
         appendAsNewVersion: Boolean = false,
         attachments: List<PendingAttachment> = emptyList(),
         settingsOverride: AppSettingsState? = null,
+        customSearchQueries: List<String> = emptyList(),
+        onVoiceReplyReady: ((String, String) -> Unit)? = null,
     ) {
         val startedMs = System.currentTimeMillis()
-        val settings = settingsOverride ?: _uiState.value.settings
+        val rawSettings = settingsOverride ?: _uiState.value.settings
+        val routeDecision = if (rawSettings.activeModelId == DefaultModelCatalog.AUTO_ROUTER_MODEL_ID) {
+            SmartAutoRouter.resolve(
+                prompt = prompt,
+                attachments = attachments,
+                settings = rawSettings,
+                firebaseBuildEnabled = firebaseBuildEnabled,
+                isOnline = ChatSmartFeaturesHelper.isNetworkOnline(appContext),
+                kiloCatalog = _uiState.value.kiloCatalogModels,
+                discoveredGeminiModels = _uiState.value.discoveredGeminiModels,
+                localModels = _uiState.value.localModels,
+            )
+        } else {
+            null
+        }
+        val settings = if (routeDecision != null) {
+            rawSettings.copy(
+                activeProvider = routeDecision.provider,
+                activeModelId = routeDecision.modelId,
+                thinkingLevel = routeDecision.suggestedThinking,
+            )
+        } else {
+            rawSettings
+        }
+        val activeAssistant = if (routeDecision != null) {
+            assistantMessage.copy(modelDisplayName = routeDecision.displayName)
+        } else {
+            assistantMessage
+        }
         val modelsDevMap = _uiState.value.modelsDevMap
         val buffer = StringBuilder()
         val reasoningBuffer = StringBuilder()
@@ -1072,6 +1363,13 @@ class ChatViewModel(
         var deepReadExcerpts = ""
         var wasCancelled = false
         val activitySteps = mutableListOf<TurnActivityStep>()
+        if (routeDecision != null) {
+            activitySteps += TurnActivityStep(
+                label = "Smart Router -> ${routeDecision.displayName}",
+                detail = routeDecision.reason,
+                done = true,
+            )
+        }
 
         fun pushActivity(statusText: String?) {
             _uiState.update {
@@ -1083,21 +1381,23 @@ class ChatViewModel(
             }
         }
 
-        ChatGenerationService.start(appContext, assistantMessage.modelDisplayName)
+        ChatGenerationService.start(appContext, activeAssistant.modelDisplayName)
         pushActivity("Connecting...")
 
         try {
             val isOffline = settings.activeProvider == AiProviderKind.LOCAL_GGUF
             val isExplicitWebFollowUp = ChatCommandHelper.isFollowUpSearchCommand(prompt)
-            val shouldSearchWeb = webGroundingBridge != null && if (isOffline) {
-                settings.allowWebSearchOnOfflineModels && settings.offlineWebSearchToggleInChat
-            } else {
-                when (settings.searchDepth) {
-                    SearchDepth.OFF -> false
-                    SearchDepth.AUTO -> isExplicitWebFollowUp || ChatCommandHelper.shouldAutoSearchWeb(prompt)
-                    else -> true
+            val shouldSearchWeb = webGroundingBridge != null && (
+                customSearchQueries.isNotEmpty() || if (isOffline) {
+                    settings.allowWebSearchOnOfflineModels && settings.offlineWebSearchToggleInChat
+                } else {
+                    when (settings.searchDepth) {
+                        SearchDepth.OFF -> false
+                        SearchDepth.AUTO -> isExplicitWebFollowUp || ChatCommandHelper.shouldAutoSearchWeb(prompt)
+                        else -> true
+                    }
                 }
-            }
+            )
             if (shouldSearchWeb) {
                 _uiState.update { it.copy(isSearchingWeb = true) }
                 val effectiveDepth = if (settings.searchDepth == SearchDepth.OFF) {
@@ -1106,34 +1406,44 @@ class ChatViewModel(
                     settings.searchDepth
                 }
                 val promptUrls = ChatCommandHelper.extractUrls(prompt)
-                val searchQuery = ChatCommandHelper.resolveWebSearchQuery(prompt, history, isExplicitWebFollowUp)
-                    .replace(Regex("""https?://\S+"""), " ")
-                    .trim()
-                    .ifBlank { prompt }
+                val queriesToRun = if (customSearchQueries.isNotEmpty()) {
+                    customSearchQueries
+                } else {
+                    val searchQuery = ChatCommandHelper.resolveWebSearchQuery(prompt, history, isExplicitWebFollowUp)
+                        .replace(Regex("""https?://\S+"""), " ")
+                        .trim()
+                        .ifBlank { prompt }
+                    listOf(searchQuery)
+                }
                 activitySteps += TurnActivityStep(
-                    label = "Searching web",
-                    detail = searchQuery.take(64),
+                    label = if (queriesToRun.size > 1) "Researching ${queriesToRun.size} angles" else "Searching web",
+                    detail = queriesToRun.first().take(64),
                     done = false,
                 )
                 pushActivity("Searching web...")
                 val providerApiKey = settings.searchApiKeysByProvider[settings.searchProvider]
                     ?.takeIf { it.isNotBlank() } ?: settings.searchApiKey
-                val primaryResults = webGroundingBridge?.search(
-                    query = searchQuery.take(240),
-                    depth = effectiveDepth,
-                    providerId = settings.searchProvider,
-                    apiKey = providerApiKey,
-                )?.getOrNull().orEmpty()
-                // Fallback to keyless multi-engine search if a keyed provider fails or returns empty.
-                val searchResults = if (primaryResults.isNotEmpty() || settings.searchProvider.equals("keyless", ignoreCase = true)) {
-                    primaryResults
-                } else {
-                    webGroundingBridge?.search(
-                        query = searchQuery.take(240),
-                        depth = effectiveDepth,
-                        providerId = "keyless",
-                        apiKey = "",
-                    )?.getOrNull().orEmpty()
+                val searchResults = coroutineScope {
+                    queriesToRun.map { q ->
+                        async {
+                            val primary = webGroundingBridge?.search(
+                                query = q.take(240),
+                                depth = effectiveDepth,
+                                providerId = settings.searchProvider,
+                                apiKey = providerApiKey,
+                            )?.getOrNull().orEmpty()
+                            if (primary.isNotEmpty() || settings.searchProvider.equals("keyless", ignoreCase = true)) {
+                                primary
+                            } else {
+                                webGroundingBridge?.search(
+                                    query = q.take(240),
+                                    depth = effectiveDepth,
+                                    providerId = "keyless",
+                                    apiKey = "",
+                                )?.getOrNull().orEmpty()
+                            }
+                        }
+                    }.awaitAll().flatten()
                 }
                 val directCitations = promptUrls.map { url ->
                     val domain = runCatching { java.net.URI(url).host.orEmpty().removePrefix("www.") }.getOrDefault(url)
@@ -1190,8 +1500,22 @@ class ChatViewModel(
                 _uiState.update { it.copy(isSearchingWeb = false) }
             }
 
+            val ragHits = if (_uiState.value.isTemporaryChat) {
+                LocalRagEngine.rankInMemoryChunks(prompt, tempDocChunks[sessionId].orEmpty(), limit = 5)
+            } else {
+                runCatching { chatRepository.searchDocChunks(sessionId, prompt, limit = 5) }.getOrDefault(emptyList())
+            }
+            val ragExcerpts = LocalRagEngine.formatRagExcerpts(ragHits)
+            if (ragHits.isNotEmpty()) {
+                activitySteps += TurnActivityStep(
+                    label = "Local RAG",
+                    detail = "${ragHits.size} doc excerpts",
+                    done = true,
+                )
+            }
+
             activitySteps += TurnActivityStep(
-                label = "Generating with ${assistantMessage.modelDisplayName}",
+                label = "Generating with ${activeAssistant.modelDisplayName}",
                 detail = "",
                 done = false,
             )
@@ -1206,6 +1530,7 @@ class ChatViewModel(
                 memoryRepository = memoryRepository,
                 citations = citations,
                 deepReadExcerpts = deepReadExcerpts,
+                ragExcerpts = ragExcerpts,
             )
             val outgoingPrompt = if (dynamicContext.isNotBlank()) {
                 "$dynamicContext\n\nUser request:\n$prompt"
@@ -1228,9 +1553,9 @@ class ChatViewModel(
                         if (!writingPhaseAnnounced) {
                             pushActivity("Thinking...")
                         }
-                        chatRepository.updateMessage(
+                        persistOrUpdateMessage(
                             sessionId,
-                            assistantMessage.copy(
+                            activeAssistant.copy(
                                 text = buffer.toString(),
                                 reasoningText = reasoningBuffer.toString(),
                                 citations = citations,
@@ -1244,9 +1569,9 @@ class ChatViewModel(
                             writingPhaseAnnounced = true
                             pushActivity("Writing response...")
                         }
-                        chatRepository.updateMessage(
+                        persistOrUpdateMessage(
                             sessionId,
-                            assistantMessage.copy(
+                            activeAssistant.copy(
                                 text = buffer.toString(),
                                 reasoningText = reasoningBuffer.toString(),
                                 citations = citations,
@@ -1258,6 +1583,9 @@ class ChatViewModel(
                         val completedAt = System.currentTimeMillis()
                         val elapsed = (completedAt - startedMs).coerceAtLeast(300L)
                         val finalReasoning = event.reasoningText.ifBlank { reasoningBuffer.toString() }
+                        val mergedCitations = (citations + event.groundingCitations)
+                            .distinctBy { it.url.trimEnd('/').lowercase() }
+                        citations = mergedCitations
                         val finalizedSteps = activitySteps.map { step ->
                             if (step.done) step else step.copy(done = true)
                         }
@@ -1266,11 +1594,11 @@ class ChatViewModel(
                             text = event.fullText,
                             reasoningText = finalReasoning,
                             reasoningDurationMs = elapsed,
-                            citations = citations,
+                            citations = mergedCitations,
                             modelDisplayName = event.modelUsed,
                             createdAtMs = completedAt,
                         )
-                        val updatedVersions = if (appendAsNewVersion) assistantMessage.versions + newVersion else listOf(newVersion)
+                        val updatedVersions = if (appendAsNewVersion) activeAssistant.versions + newVersion else listOf(newVersion)
                         val turnMetrics = ChatTurnMetrics(
                             inputTokens = event.inputTokens,
                             outputTokens = event.outputTokens,
@@ -1296,13 +1624,13 @@ class ChatViewModel(
                                 ?: ContextHygiene.estimateTokenCount(finalReasoning, 0),
                             activitySteps = finalizedSteps,
                         )
-                        chatRepository.updateMessage(
+                        persistOrUpdateMessage(
                             sessionId,
-                            assistantMessage.copy(
+                            activeAssistant.copy(
                                 text = event.fullText,
                                 reasoningText = finalReasoning,
                                 reasoningDurationMs = elapsed,
-                                citations = citations,
+                                citations = mergedCitations,
                                 isStreaming = false,
                                 isError = false,
                                 modelDisplayName = event.modelUsed,
@@ -1311,17 +1639,20 @@ class ChatViewModel(
                                 turnMetrics = turnMetrics,
                             ),
                         )
-                        chatRepository.addSessionTokens(sessionId, event.inputTokens, event.outputTokens, event.cachedTokens)
-                        usageRepository.recordUsage(
-                            provider = settings.activeProvider,
-                            modelId = event.modelUsed,
-                            inputTokens = event.inputTokens,
-                            outputTokens = event.outputTokens,
-                            cachedTokens = event.cachedTokens,
-                            cacheWriteTokens = event.cacheWriteTokens,
-                            cacheReported = event.cacheReported,
-                            sessionId = sessionId,
-                        )
+                        if (!_uiState.value.isTemporaryChat && sessionId != "temp_session") {
+                            chatRepository.addSessionTokens(sessionId, event.inputTokens, event.outputTokens, event.cachedTokens)
+                            usageRepository.recordUsage(
+                                provider = settings.activeProvider,
+                                modelId = event.modelUsed,
+                                inputTokens = event.inputTokens,
+                                outputTokens = event.outputTokens,
+                                cachedTokens = event.cachedTokens,
+                                cacheWriteTokens = event.cacheWriteTokens,
+                                cacheReported = event.cacheReported,
+                                sessionId = sessionId,
+                            )
+                        }
+                        onVoiceReplyReady?.invoke(activeAssistant.id, event.fullText)
                     }
                 }
             }
@@ -1333,17 +1664,17 @@ class ChatViewModel(
                 if (!step.done && idx == activitySteps.lastIndex) step.copy(detail = "Stopped by user") else step
             }
             withContext(NonCancellable) {
-                chatRepository.updateMessage(
+                persistOrUpdateMessage(
                     sessionId,
-                    assistantMessage.copy(
-                        text = partial.ifBlank { assistantMessage.text },
+                    activeAssistant.copy(
+                        text = partial.ifBlank { activeAssistant.text },
                         reasoningText = reasoningBuffer.toString(),
                         reasoningDurationMs = elapsed,
                         citations = citations,
                         isStreaming = false,
                         turnMetrics = ChatTurnMetrics(
                             elapsedMs = elapsed,
-                            modelUsed = assistantMessage.modelDisplayName,
+                            modelUsed = activeAssistant.modelDisplayName,
                             provider = settings.activeProvider,
                             stoppedByUser = true,
                             reasoningTokens = ContextHygiene.estimateTokenCount(reasoningBuffer.toString(), 0),
@@ -1363,9 +1694,9 @@ class ChatViewModel(
             }
             withContext(NonCancellable) {
                 runCatching {
-                    chatRepository.updateMessage(
+                    persistOrUpdateMessage(
                         sessionId,
-                        assistantMessage.copy(
+                        activeAssistant.copy(
                             text = mapGatewayError(e),
                             reasoningText = reasoningBuffer.toString(),
                             citations = citations,
@@ -1373,7 +1704,7 @@ class ChatViewModel(
                             isError = true,
                             turnMetrics = ChatTurnMetrics(
                                 elapsedMs = (System.currentTimeMillis() - startedMs).coerceAtLeast(100L),
-                                modelUsed = assistantMessage.modelDisplayName,
+                                modelUsed = activeAssistant.modelDisplayName,
                                 provider = settings.activeProvider,
                                 rawErrorDetail = rawDetail,
                                 activitySteps = errSteps,
@@ -1386,10 +1717,12 @@ class ChatViewModel(
             ChatGenerationService.stop(appContext)
             var nextEntry: QueueEntry? = null
             withContext(NonCancellable) {
-                chatRepository.setSessionGenerating(sessionId, false)
+                persistSessionGenerating(sessionId, false)
             }
             _uiState.update { state ->
-                val remaining = if (!wasCancelled && state.queuedEntries.isNotEmpty() && state.sessionId == sessionId) {
+                val remaining = if (!wasCancelled && state.queuedEntries.isNotEmpty() &&
+                    (state.sessionId == sessionId || state.isTemporaryChat)
+                ) {
                     nextEntry = state.queuedEntries.first()
                     state.queuedEntries.drop(1)
                 } else {
@@ -1411,11 +1744,11 @@ class ChatViewModel(
     }
 
     private fun switchVersion(messageId: String, versionIndex: Int) {
-        val sid = _uiState.value.sessionId ?: return
+        val sid = if (_uiState.value.isTemporaryChat) "temp_session" else (_uiState.value.sessionId ?: return)
         val msg = _uiState.value.messages.firstOrNull { it.id == messageId } ?: return
         val target = msg.versions.getOrNull(versionIndex) ?: return
         viewModelScope.launch {
-            chatRepository.updateMessage(
+            persistOrUpdateMessage(
                 sid,
                 msg.copy(
                     text = target.text,
@@ -1429,10 +1762,13 @@ class ChatViewModel(
         }
     }
 
-    private fun forkSession(sourceSessionId: String) {
+    private fun forkSession(sourceSessionId: String, upToMessageId: String? = null) {
+        if (_uiState.value.isTemporaryChat || sourceSessionId.isBlank()) return
         viewModelScope.launch {
             val sourceMeta = chatRepository.sessions.value.firstOrNull { it.id == sourceSessionId }
-            val sourceMessages = chatRepository.observeMessages(sourceSessionId).first()
+            val allSourceMessages = chatRepository.observeMessages(sourceSessionId).first()
+            val cutIdx = upToMessageId?.let { id -> allSourceMessages.indexOfFirst { it.id == id } } ?: -1
+            val sourceMessages = if (cutIdx >= 0) allSourceMessages.take(cutIdx + 1) else allSourceMessages
             val newTitle = "${sourceMeta?.title ?: "Chat"} (Fork)".take(60)
             val newId = chatRepository.createSession(newTitle, sourceMeta?.provider ?: _uiState.value.settings.activeProvider)
             sourceMessages.forEach { msg ->
@@ -1441,6 +1777,7 @@ class ChatViewModel(
             if (!sourceMeta?.compactionSummary.isNullOrBlank()) {
                 chatRepository.setCompactionSummary(newId, sourceMeta?.compactionSummary.orEmpty())
             }
+            _uiState.update { it.copy(isBranchTreeOpen = false) }
             observeSession(newId)
             _effects.send(ChatEffect.ShowMessage("Forked: $newTitle"))
         }
@@ -1448,7 +1785,7 @@ class ChatViewModel(
 
     private fun compactCurrentSession() {
         val state = _uiState.value
-        val sid = state.sessionId ?: return
+        val sid = if (state.isTemporaryChat) "temp_session" else (state.sessionId ?: return)
         if (state.messages.size < 4) {
             viewModelScope.launch { _effects.send(ChatEffect.ShowMessage("Need at least 4 messages to compact.")) }
             return
@@ -1480,14 +1817,16 @@ class ChatViewModel(
                 summaryBuffer.toString().trim().take(2000)
             }.getOrNull()?.takeIf { it.isNotBlank() } ?: heuristic
 
-            chatRepository.setCompactionSummary(sid, summary)
+            if (!state.isTemporaryChat) {
+                chatRepository.setCompactionSummary(sid, summary)
+            }
             _uiState.update { it.copy(compactionSummary = summary) }
             _effects.send(ChatEffect.ShowMessage("Conversation compacted into summary memory."))
         }
     }
 
     private fun toggleTodoStatus(todoId: String) {
-        val sid = _uiState.value.sessionId ?: return
+        val sid = if (_uiState.value.isTemporaryChat) "temp_session" else (_uiState.value.sessionId ?: return)
         val updated = _uiState.value.todos.map { item ->
             if (item.id != todoId) item
             else item.copy(
@@ -1498,12 +1837,17 @@ class ChatViewModel(
                 },
             )
         }
-        viewModelScope.launch { chatRepository.saveTodos(sid, updated) }
+        if (_uiState.value.isTemporaryChat) {
+            _uiState.update { it.copy(todos = updated) }
+        } else {
+            viewModelScope.launch { chatRepository.saveTodos(sid, updated) }
+        }
     }
 
     private fun stopGeneration() {
         val runningJob = generationJob
         generationJob = null
+        val isTemp = _uiState.value.isTemporaryChat
         val sid = _uiState.value.sessionId
         val streamingIds = _uiState.value.messages.filter { it.isStreaming }.map { it.id }.toSet()
         runningJob?.cancel()
@@ -1527,6 +1871,7 @@ class ChatViewModel(
                 },
             )
         }
+        if (isTemp) return
         // Immediately persist stopped state to Room without blocking on network socket teardown.
         viewModelScope.launch {
             if (sid != null) {
@@ -1565,6 +1910,296 @@ class ChatViewModel(
                 }
                 chatRepository.setSessionGenerating(sid, false)
             }
+        }
+    }
+
+    private fun handleSaveRichUiState(messageId: String, stateJson: String) {
+        _uiState.update { st ->
+            val currentMap = st.richUiStatesByMessage[messageId].orEmpty()
+            st.copy(richUiStatesByMessage = st.richUiStatesByMessage + (messageId to (currentMap + ("__message__" to stateJson))))
+        }
+        if (_uiState.value.isTemporaryChat) return
+        richSaveDebounceJobs[messageId]?.cancel()
+        richSaveDebounceJobs[messageId] = viewModelScope.launch {
+            delay(350L)
+            chatRepository.saveRichUiState(messageId, "__message__", stateJson)
+        }
+    }
+
+    private fun handlePinBlock(title: String, markdown: String) {
+        viewModelScope.launch {
+            if (_uiState.value.isTemporaryChat) {
+                _effects.send(ChatEffect.ShowMessage("Temporary chat cannot bookmark snippets"))
+                return@launch
+            }
+            val sid = ensureSessionExists(title.take(42))
+            chatRepository.saveSnippet(sid, UUID.randomUUID().toString(), title, markdown)
+            _effects.send(ChatEffect.ShowMessage(appContext?.getString(R.string.rich_pinned_toast) ?: "Pinned to Saved Answers"))
+        }
+    }
+
+    private fun openCanvas(language: String, source: String, title: String) {
+        val initialVer = CanvasVersion(
+            id = UUID.randomUUID().toString(),
+            source = source,
+            instruction = "Initial",
+            createdAtMs = System.currentTimeMillis(),
+        )
+        _uiState.update {
+            it.copy(
+                canvas = CanvasState(
+                    isOpen = true,
+                    title = title,
+                    language = language,
+                    source = source,
+                    activeTab = CanvasTab.PREVIEW,
+                    versions = listOf(initialVer),
+                    activeVersionIndex = 0,
+                    isAiUpdating = false,
+                ),
+            )
+        }
+    }
+
+    private fun applyCanvasAiAction(instruction: String) {
+        val canvas = _uiState.value.canvas
+        if (!canvas.isOpen || canvas.isAiUpdating) return
+        canvasJob?.cancel()
+        canvasJob = viewModelScope.launch {
+            _uiState.update { it.copy(canvas = it.canvas.copy(isAiUpdating = true)) }
+            ChatSmartFeaturesHelper.rewriteCanvasWithAi(
+                aiGateway = aiGateway,
+                language = canvas.language,
+                source = canvas.source,
+                instruction = instruction,
+                settings = _uiState.value.settings,
+            ).fold(
+                onSuccess = { nextSource ->
+                    val ver = CanvasVersion(
+                        id = UUID.randomUUID().toString(),
+                        source = nextSource,
+                        instruction = instruction.take(28),
+                        createdAtMs = System.currentTimeMillis(),
+                    )
+                    _uiState.update { st ->
+                        val nextVers = st.canvas.versions + ver
+                        st.copy(
+                            canvas = st.canvas.copy(
+                                source = nextSource,
+                                versions = nextVers,
+                                activeVersionIndex = nextVers.lastIndex,
+                                activeTab = CanvasTab.DIFF,
+                                isAiUpdating = false,
+                            ),
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update { it.copy(canvas = it.canvas.copy(isAiUpdating = false)) }
+                    _effects.send(ChatEffect.ShowMessage(err.message ?: "Canvas update failed"))
+                },
+            )
+        }
+    }
+
+    private fun openArena(initialPrompt: String) {
+        val st = _uiState.value
+        val (a, b) = ChatSmartFeaturesHelper.pickInitialArenaModels(
+            settings = st.settings,
+            firebaseBuildEnabled = firebaseBuildEnabled,
+            catalogModels = st.kiloCatalogModels,
+        )
+        _uiState.update {
+            it.copy(
+                isModelPickerOpen = false,
+                arena = it.arena.copy(
+                    isOpen = true,
+                    prompt = initialPrompt.ifBlank { it.arena.prompt },
+                    providerA = a.first,
+                    modelA = a.second,
+                    providerB = b.first,
+                    modelB = b.second,
+                ),
+            )
+        }
+    }
+
+    private fun runArenaComparison() {
+        val st = _uiState.value
+        if (st.arena.prompt.isBlank() || st.arena.isRunning) return
+        arenaJob?.cancel()
+        arenaJob = ChatSmartFeaturesHelper.launchArenaComparison(
+            scope = viewModelScope,
+            aiGateway = aiGateway,
+            settings = st.settings,
+            arena = st.arena,
+            onUpdate = { transform -> _uiState.update { it.copy(arena = transform(it.arena)) } },
+            onFinished = {},
+        )
+    }
+
+    private fun pickArenaWinner(side: Int) {
+        val arena = _uiState.value.arena
+        val winnerBody = if (side == 0) arena.responseA else arena.responseB
+        val winnerModel = if (side == 0) arena.modelA else arena.modelB
+        if (winnerBody.isBlank()) return
+        viewModelScope.launch {
+            val sid = ensureOrTempSessionId(arena.prompt.take(42))
+            if (arena.prompt.isNotBlank()) {
+                persistOrUpdateMessage(
+                    sid,
+                    ChatMessage(
+                        id = UUID.randomUUID().toString(),
+                        role = MessageRole.USER,
+                        text = arena.prompt,
+                        createdAtMs = System.currentTimeMillis(),
+                    ),
+                    insert = true,
+                )
+            }
+            persistOrUpdateMessage(
+                sid,
+                ChatMessage(
+                    id = UUID.randomUUID().toString(),
+                    role = MessageRole.ASSISTANT,
+                    text = winnerBody,
+                    modelDisplayName = winnerModel,
+                    createdAtMs = System.currentTimeMillis(),
+                ),
+                insert = true,
+            )
+            _uiState.update { it.copy(arena = it.arena.copy(winnerSide = side, isOpen = false)) }
+            _effects.send(ChatEffect.ShowMessage("Added $winnerModel response to chat"))
+        }
+    }
+
+    private fun approveResearchPlan() {
+        val plan = _uiState.value.researchPlan ?: return
+        val queries = plan.subQueries.map { it.trim() }.filter { it.isNotEmpty() }
+        _uiState.update { it.copy(researchPlan = null) }
+        if (plan.originalPrompt.isNotBlank()) {
+            dispatchPromptInternal(
+                raw = plan.originalPrompt,
+                skipResearchPlan = true,
+                customSearchQueries = queries,
+            )
+        }
+    }
+
+    private fun sendRealtimeVoiceTurn(transcript: String) {
+        val clean = transcript.trim()
+        if (clean.isEmpty()) return
+        _uiState.update {
+            it.copy(
+                realtimeVoice = it.realtimeVoice.copy(
+                    phase = RealtimeVoicePhase.THINKING,
+                    liveTranscript = clean,
+                    assistantReply = "",
+                ),
+            )
+        }
+        dispatchPromptInternal(
+            raw = clean,
+            skipResearchPlan = true,
+            onVoiceReplyReady = { msgId, fullText ->
+                val cleanSpeech = stripFollowUpsBlock(fullText).trim()
+                if (_uiState.value.realtimeVoice.isOpen && cleanSpeech.isNotEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            realtimeVoice = it.realtimeVoice.copy(
+                                phase = RealtimeVoicePhase.SPEAKING,
+                                assistantReply = cleanSpeech,
+                            ),
+                        )
+                    }
+                    viewModelScope.launch {
+                        _effects.send(ChatEffect.SpeakText(msgId, cleanSpeech, _uiState.value.settings.ttsRate))
+                    }
+                }
+            },
+        )
+    }
+
+    private fun runScheduledReminderPrompt(prompt: String, reminderText: String) {
+        if (prompt.isBlank()) return
+        stopGeneration()
+        _uiState.update { it.copy(isTemporaryChat = false) }
+        observeSession(null)
+        viewModelScope.launch {
+            _effects.send(ChatEffect.ShowMessage("Scheduled AI Task: $reminderText"))
+        }
+        dispatchPromptInternal(
+            raw = "[Scheduled Reminder: $reminderText]\n$prompt",
+            skipResearchPlan = true,
+        )
+    }
+
+    private fun handleImagineCommand(prompt: String) {
+        val clean = prompt.trim()
+        if (clean.isEmpty()) {
+            viewModelScope.launch { _effects.send(ChatEffect.ShowMessage("Usage: /imagine <prompt>")) }
+            return
+        }
+        generationJob?.cancel()
+        generationJob = viewModelScope.launch {
+            val sid = ensureOrTempSessionId("Image: ${clean.take(32)}")
+            val userMsg = ChatMessage(
+                id = UUID.randomUUID().toString(),
+                role = MessageRole.USER,
+                text = "/imagine $clean",
+                createdAtMs = System.currentTimeMillis(),
+            )
+            val placeholderId = UUID.randomUUID().toString()
+            val placeholder = ChatMessage(
+                id = placeholderId,
+                role = MessageRole.ASSISTANT,
+                text = "",
+                isStreaming = true,
+                modelDisplayName = "Image Generator",
+                createdAtMs = System.currentTimeMillis(),
+            )
+            _uiState.update { it.copy(isGenerating = true, liveStatusText = "Generating image...") }
+            persistOrUpdateMessage(sid, userMsg, insert = true)
+            persistOrUpdateMessage(sid, placeholder, insert = true)
+            persistSessionGenerating(sid, true)
+
+            aiGateway.generateImage(clean, _uiState.value.settings).fold(
+                onSuccess = { generated ->
+                    val saved = ChatSmartFeaturesHelper.saveGeneratedImageFile(appContext, generated.bytes, generated.mimeType)
+                    val fileMap = if (saved != null) mapOf(saved.first to saved.second) else emptyMap()
+                    val body = buildString {
+                        appendLine("Generated image for: *${clean}*")
+                        if (generated.revisedPrompt.isNotBlank() && generated.revisedPrompt != clean) {
+                            appendLine().appendLine(generated.revisedPrompt)
+                        }
+                    }.trim()
+                    persistOrUpdateMessage(
+                        sid,
+                        placeholder.copy(
+                            text = body,
+                            isStreaming = false,
+                            modelDisplayName = generated.modelUsed.ifBlank { "Image Generator" },
+                            attachments = saved?.let { listOf(it.first) } ?: emptyList(),
+                            turnMetrics = ChatTurnMetrics(
+                                modelUsed = generated.modelUsed,
+                                attachmentLocalFiles = fileMap,
+                            ),
+                        ),
+                    )
+                },
+                onFailure = { err ->
+                    persistOrUpdateMessage(
+                        sid,
+                        placeholder.copy(
+                            text = mapGatewayError(if (err is Exception) err else Exception(err)),
+                            isStreaming = false,
+                            isError = true,
+                        ),
+                    )
+                },
+            )
+            persistSessionGenerating(sid, false)
+            _uiState.update { it.copy(isGenerating = false, liveStatusText = null) }
         }
     }
 
@@ -1673,7 +2308,19 @@ class ChatViewModel(
     }
 
     private fun mapGatewayError(e: Exception): String = when (e) {
-        is AiGatewayException -> e.message ?: "AI request failed."
+        is AiGatewayException -> when (e.code) {
+            AiGatewayException.ErrorCode.INVALID_API_KEY ->
+                "API key không hợp lệ hoặc đã bị thu hồi. Hãy kiểm tra lại trong Cài đặt → Nhà cung cấp AI.\n(${e.message})"
+            AiGatewayException.ErrorCode.MODEL_NOT_FOUND ->
+                "Model không khả dụng cho key này (404). Hãy bấm Kiểm tra Key để tải danh sách model được cấp.\n(${e.message})"
+            AiGatewayException.ErrorCode.QUOTA_EXCEEDED ->
+                "Đã vượt giới hạn quota / rate-limit (429). Bạn có thể thêm nhiều key vào pool hoặc đổi model.\n(${e.message})"
+            AiGatewayException.ErrorCode.LOCATION_BLOCKED ->
+                "Khu vực mạng hiện tại chưa được Gemini API hỗ trợ.\n(${e.message})"
+            AiGatewayException.ErrorCode.SAFETY_BLOCKED ->
+                "Nội dung phản hồi bị bộ lọc an toàn chặn.\n(${e.message})"
+            else -> e.message ?: "AI request failed."
+        }
         else -> e.localizedMessage ?: "Request failed. Please check connection and try again."
     }
 

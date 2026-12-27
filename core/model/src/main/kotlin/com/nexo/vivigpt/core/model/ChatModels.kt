@@ -15,6 +15,7 @@ data class WebCitation(
     val url: String,
     val domain: String,
     val snippet: String = "",
+    val imageUrl: String = "",
 )
 
 @Serializable

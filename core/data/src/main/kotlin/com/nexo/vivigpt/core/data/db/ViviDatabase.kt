@@ -82,6 +82,7 @@ data class MemoryEntity(
     val consolidatedInto: String? = null,
     val isSummary: Boolean = false,
     val section: String = "",
+    val sourceSessionId: String? = null,
 )
 
 @Entity(tableName = "usage_events", indices = [Index("createdAtMs"), Index("providerName")])
@@ -114,6 +115,43 @@ data class WebCacheEntity(
     val payloadJson: String,
     val createdAtMs: Long,
     val expiresAtMs: Long,
+)
+
+@Entity(
+    tableName = "chat_rich_state",
+    primaryKeys = ["messageId", "blockId"],
+    indices = [Index("messageId")],
+)
+data class RichUiStateEntity(
+    val messageId: String,
+    val blockId: String,
+    val stateJson: String,
+    val updatedAtMs: Long,
+)
+
+@Entity(
+    tableName = "chat_doc_chunks",
+    indices = [Index("sessionId"), Index("docName")],
+)
+data class DocChunkEntity(
+    @PrimaryKey(autoGenerate = true) val rowId: Long = 0L,
+    val sessionId: String,
+    val docName: String,
+    val chunkIndex: Int,
+    val content: String,
+    val createdAtMs: Long,
+)
+
+@Fts4(contentEntity = DocChunkEntity::class, tokenizer = FtsOptions.TOKENIZER_UNICODE61)
+@Entity(tableName = "chat_doc_chunks_fts")
+data class DocChunkFtsEntity(
+    val content: String,
+)
+
+data class DocChunkRow(
+    val docName: String,
+    val chunkIndex: Int,
+    val content: String,
 )
 
 data class UsageAggregateRow(
@@ -234,13 +272,47 @@ interface ViviDao {
         if (todos.isNotEmpty()) insertTodos(todos)
     }
 
+    @Query("DELETE FROM chat_rich_state WHERE messageId IN (SELECT id FROM messages WHERE sessionId = :sessionId)")
+    suspend fun deleteRichStatesForSession(sessionId: String)
+
+    @Query("DELETE FROM chat_doc_chunks WHERE sessionId = :sessionId")
+    suspend fun deleteDocChunksForSession(sessionId: String)
+
     @Transaction
     suspend fun deleteSessionCascade(sessionId: String) {
         deleteSavedAnswersForSession(sessionId)
         deleteTodosForSession(sessionId)
+        deleteRichStatesForSession(sessionId)
+        deleteDocChunksForSession(sessionId)
         deleteMessagesForSession(sessionId)
         deleteSessionRow(sessionId)
     }
+
+    // GenUI State Persistence
+    @Query("SELECT * FROM chat_rich_state WHERE messageId = :messageId")
+    fun observeRichUiStates(messageId: String): Flow<List<RichUiStateEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertRichUiState(entity: RichUiStateEntity)
+
+    // Local RAG Document Chunks + FTS4
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertDocChunks(chunks: List<DocChunkEntity>)
+
+    @Query(
+        "SELECT c.docName, c.chunkIndex, c.content FROM chat_doc_chunks c " +
+            "JOIN chat_doc_chunks_fts f ON f.docid = c.rowId " +
+            "WHERE c.sessionId = :sessionId AND f.content MATCH :ftsMatch " +
+            "LIMIT :limit",
+    )
+    suspend fun searchDocChunksFts(sessionId: String, ftsMatch: String, limit: Int): List<DocChunkRow>
+
+    @Query(
+        "SELECT docName, chunkIndex, content FROM chat_doc_chunks " +
+            "WHERE sessionId = :sessionId AND content LIKE :likeQuery ESCAPE '\\' " +
+            "ORDER BY chunkIndex ASC LIMIT :limit",
+    )
+    suspend fun searchDocChunksLike(sessionId: String, likeQuery: String, limit: Int): List<DocChunkRow>
 
     // Memories
     @Query("SELECT * FROM memories ORDER BY isPinned DESC, isSummary DESC, createdAtMs DESC")
@@ -309,8 +381,11 @@ interface ViviDao {
         UsageEventEntity::class,
         SessionTodoEntity::class,
         WebCacheEntity::class,
+        RichUiStateEntity::class,
+        DocChunkEntity::class,
+        DocChunkFtsEntity::class,
     ],
-    version = 2,
+    version = 4,
     exportSchema = false,
 )
 abstract class ViviDatabase : RoomDatabase() {
@@ -338,6 +413,58 @@ abstract class ViviDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS chat_rich_state (" +
+                        "messageId TEXT NOT NULL, " +
+                        "blockId TEXT NOT NULL, " +
+                        "stateJson TEXT NOT NULL, " +
+                        "updatedAtMs INTEGER NOT NULL, " +
+                        "PRIMARY KEY(messageId, blockId))",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chat_rich_state_messageId ON chat_rich_state(messageId)")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS chat_doc_chunks (" +
+                        "rowId INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "sessionId TEXT NOT NULL, " +
+                        "docName TEXT NOT NULL, " +
+                        "chunkIndex INTEGER NOT NULL, " +
+                        "content TEXT NOT NULL, " +
+                        "createdAtMs INTEGER NOT NULL)",
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chat_doc_chunks_sessionId ON chat_doc_chunks(sessionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_chat_doc_chunks_docName ON chat_doc_chunks(docName)")
+                db.execSQL(
+                    "CREATE VIRTUAL TABLE IF NOT EXISTS chat_doc_chunks_fts USING FTS4(" +
+                        "content=`chat_doc_chunks`, tokenize=unicode61, `content` TEXT NOT NULL)",
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_chat_doc_chunks_fts_BEFORE_UPDATE " +
+                        "BEFORE UPDATE ON chat_doc_chunks BEGIN DELETE FROM chat_doc_chunks_fts WHERE docid=old.rowid; END",
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_chat_doc_chunks_fts_BEFORE_DELETE " +
+                        "BEFORE DELETE ON chat_doc_chunks BEGIN DELETE FROM chat_doc_chunks_fts WHERE docid=old.rowid; END",
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_chat_doc_chunks_fts_AFTER_UPDATE " +
+                        "AFTER UPDATE ON chat_doc_chunks BEGIN INSERT INTO chat_doc_chunks_fts(docid, content) VALUES(new.rowid, new.content); END",
+                )
+                db.execSQL(
+                    "CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_chat_doc_chunks_fts_AFTER_INSERT " +
+                        "AFTER INSERT ON chat_doc_chunks BEGIN INSERT INTO chat_doc_chunks_fts(docid, content) VALUES(new.rowid, new.content); END",
+                )
+                db.execSQL("INSERT INTO chat_doc_chunks_fts(chat_doc_chunks_fts) VALUES('rebuild')")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE memories ADD COLUMN sourceSessionId TEXT")
+            }
+        }
+
         @Volatile
         private var instance: ViviDatabase? = null
 
@@ -348,7 +475,7 @@ abstract class ViviDatabase : RoomDatabase() {
                     ViviDatabase::class.java,
                     "vivigpt.db",
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

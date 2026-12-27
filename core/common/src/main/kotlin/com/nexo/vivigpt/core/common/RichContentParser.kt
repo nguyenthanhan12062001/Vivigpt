@@ -14,6 +14,7 @@ data class ParsedRichMessage(
 sealed interface RichSegment {
     data class Markdown(val text: String) : RichSegment
     data class UiBlock(val nodes: List<RichNode>) : RichSegment
+    data class UiSkeleton(val typeHint: String = "", val titleHint: String = "") : RichSegment
 }
 
 private val FOLLOW_UP_MARKER_REGEX = Regex(
@@ -32,10 +33,10 @@ fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {
 
     val (withoutFollowUps, followUps) = extractFollowUps(raw, live = live)
     val prepared = if (live) stabilizeLiveTail(withoutFollowUps) else withoutFollowUps
-    val segments = splitRichSegments(prepared)
+    val segments = splitRichSegments(prepared, live = live)
     val cleanForCopy = buildString {
         segments.forEachIndexed { idx, seg ->
-            if (idx > 0) append("\n\n")
+            if (idx > 0 && seg !is RichSegment.UiSkeleton) append("\n\n")
             when (seg) {
                 is RichSegment.Markdown -> append(seg.text.trim())
                 is RichSegment.UiBlock -> {
@@ -47,6 +48,7 @@ fun parseRichMessage(raw: String, live: Boolean = false): ParsedRichMessage {
                         }
                     }
                 }
+                is RichSegment.UiSkeleton -> Unit
             }
         }
     }.trim()
@@ -120,7 +122,10 @@ private fun cleanFollowUpSuggestion(raw: String): String {
     return s.replace("**", "").replace("`", "").trim()
 }
 
-private fun splitRichSegments(text: String): List<RichSegment> {
+private val SKELETON_TYPE_REGEX = Regex(""""type"\s*:\s*"([A-Za-z0-9_-]+)""")
+private val SKELETON_TITLE_REGEX = Regex(""""title"\s*:\s*"([^"\\\n]{1,64})""")
+
+private fun splitRichSegments(text: String, live: Boolean): List<RichSegment> {
     val lines = text.lines()
     val segments = mutableListOf<RichSegment>()
     val mdBuffer = mutableListOf<String>()
@@ -146,8 +151,9 @@ private fun splitRichSegments(text: String): List<RichSegment> {
                 blockLines += lines[j]
                 j++
             }
+            val blockBody = blockLines.joinToString("\n")
             if (closed) {
-                val nodes = decodeUiBlockNodes(blockLines.joinToString("\n"))
+                val nodes = decodeUiBlockNodes(blockBody)
                 if (nodes.isNotEmpty()) {
                     flushMd()
                     segments += RichSegment.UiBlock(nodes)
@@ -155,8 +161,17 @@ private fun splitRichSegments(text: String): List<RichSegment> {
                     continue
                 }
             } else {
-                // Still streaming an unclosed UI block — hide partial raw JSON cleanly.
                 flushMd()
+                if (live) {
+                    val typeHint = SKELETON_TYPE_REGEX.find(blockBody)?.groupValues?.getOrNull(1).orEmpty()
+                    val titleHint = SKELETON_TITLE_REGEX.find(blockBody)?.groupValues?.getOrNull(1).orEmpty()
+                    segments += RichSegment.UiSkeleton(typeHint = typeHint, titleHint = titleHint)
+                } else {
+                    val recovered = decodeUiBlockNodes(blockBody)
+                    if (recovered.isNotEmpty()) {
+                        segments += RichSegment.UiBlock(recovered)
+                    }
+                }
                 break
             }
         }
@@ -238,7 +253,87 @@ private fun insertBeforeTrailingSpace(text: String, marker: String): String {
     return text.substring(0, end) + marker + text.substring(end)
 }
 
-// --- Zero-dependency strict JSON reader for structured UI blocks ---
+// --- Zero-dependency lenient JSON repair & reader for structured UI blocks ---
+
+internal fun repairLenientJson(raw: String): String {
+    val normalized = raw
+        .trim()
+        .replace('“', '"')
+        .replace('”', '"')
+        .replace('‘', '\'')
+        .replace('’', '\'')
+    if (normalized.isEmpty()) return normalized
+
+    // Strip trailing commas before '}' or ']' while respecting string literals.
+    val stripped = StringBuilder(normalized.length)
+    var inStr = false
+    var escaped = false
+    var idx = 0
+    while (idx < normalized.length) {
+        val ch = normalized[idx]
+        if (inStr) {
+            stripped.append(ch)
+            if (escaped) {
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == '"') {
+                inStr = false
+            }
+            idx++
+            continue
+        }
+        when (ch) {
+            '"' -> {
+                inStr = true
+                stripped.append(ch)
+            }
+            ',' -> {
+                var look = idx + 1
+                while (look < normalized.length && normalized[look].isWhitespace()) look++
+                if (look < normalized.length && (normalized[look] == '}' || normalized[look] == ']')) {
+                    // Skip trailing comma
+                } else {
+                    stripped.append(ch)
+                }
+            }
+            else -> stripped.append(ch)
+        }
+        idx++
+    }
+
+    // Track unclosed delimiters outside strings and auto-close truncated payloads safely.
+    val result = StringBuilder(stripped)
+    val stack = ArrayList<Char>()
+    inStr = false
+    escaped = false
+    for (k in 0 until result.length) {
+        val ch = result[k]
+        if (inStr) {
+            if (escaped) escaped = false
+            else if (ch == '\\') escaped = true
+            else if (ch == '"') inStr = false
+        } else {
+            when (ch) {
+                '"' -> inStr = true
+                '{' -> stack += '}'
+                '[' -> stack += ']'
+                '}', ']' -> if (stack.isNotEmpty() && stack.last() == ch) stack.removeAt(stack.lastIndex)
+            }
+        }
+    }
+    if (inStr) {
+        if (escaped) result.append('\\')
+        result.append('"')
+    }
+    while (result.isNotEmpty() && (result.last().isWhitespace() || result.last() == ',')) {
+        result.deleteCharAt(result.length - 1)
+    }
+    for (k in stack.indices.reversed()) {
+        result.append(stack[k])
+    }
+    return result.toString()
+}
 
 internal class MiniJsonReader(private val input: String) {
     private var pos = 0

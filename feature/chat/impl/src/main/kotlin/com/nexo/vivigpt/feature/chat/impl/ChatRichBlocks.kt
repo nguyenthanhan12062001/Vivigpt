@@ -82,6 +82,8 @@ internal fun RichNodeBlock(
     onOpenUrl: (String) -> Unit = {},
     onCopy: (String) -> Unit = {},
     onOpenCitation: (WebCitation) -> Unit = { cit -> onOpenUrl(cit.url) },
+    onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
+    onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
     interactionState: RichUiInteractionState = rememberRichUiInteractionState("default"),
 ) {
     val callbacks = remember(onSelectPrompt, onOpenUrl, onCopy, onOpenCitation) {
@@ -100,6 +102,8 @@ internal fun RichNodeBlock(
                 headerTint = headerTint,
                 state = interactionState,
                 callbacks = callbacks,
+                onPinBlock = onPinBlock,
+                onOpenCanvas = onOpenCanvas,
             )
         }
     }
@@ -112,15 +116,17 @@ private fun RenderRichNode(
     headerTint: Color,
     state: RichUiInteractionState,
     callbacks: RichUiActionCallbacks,
+    onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
+    onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
 ) {
     val renderChild: @Composable (RichNode) -> Unit = { child ->
-        RenderRichNode(child, inkColor, headerTint, state, callbacks)
+        RenderRichNode(child, inkColor, headerTint, state, callbacks, onPinBlock, onOpenCanvas)
     }
     when (node) {
         // Existing Core
         is RichNode.Callout -> RichCalloutCard(node, inkColor)
         is RichNode.Metrics -> RichMetricsRow(node, inkColor)
-        is RichNode.Chart -> RichChartCard(node, inkColor)
+        is RichNode.Chart -> RichChartV2Card(node, inkColor, onPinBlock)
         is RichNode.Steps -> RichStepsCard(node, inkColor)
         is RichNode.Details -> RichDetailsCard(node, inkColor)
         is RichNode.Choices -> RichChoicesCard(node, inkColor, callbacks.onSendPrompt)
@@ -130,6 +136,7 @@ private fun RenderRichNode(
             textColor = inkColor,
             headerTint = headerTint,
             titleOverride = node.title.ifBlank { null },
+            onPinBlock = onPinBlock,
         )
         RichNode.Divider -> HorizontalDivider(color = inkColor.copy(alpha = 0.1f))
 
@@ -160,6 +167,8 @@ private fun RenderRichNode(
                 onOpenUrl = callbacks.onOpenUrl,
                 onOpenCitation = callbacks.onOpenCitation,
                 onCopyCode = callbacks.onCopyText,
+                onOpenCanvas = onOpenCanvas,
+                onPinBlock = onPinBlock,
             )
         }
         is RichNode.Badge -> RichBadgeNode(node, inkColor)
@@ -169,6 +178,7 @@ private fun RenderRichNode(
             source = node.expression,
             inkColor = inkColor,
             onCopy = callbacks.onCopyText,
+            onOpenCanvas = onOpenCanvas,
         )
 
         // Layout
@@ -217,11 +227,24 @@ private fun RenderRichNode(
                 code = node.code,
                 textColor = inkColor,
                 onCopy = callbacks.onCopyText,
+                onOpenCanvas = onOpenCanvas,
             )
         }
         is RichNode.Citation -> RichCitationNode(node, inkColor, callbacks.onOpenCitation)
         is RichNode.EntityLink -> RichEntityLinkNode(node, inkColor, callbacks)
         is RichNode.FileReference -> RichFileReferenceNode(node, inkColor, callbacks.onCopyText)
+
+        // GenUI v2 Learning, Interactive, Calculation & Editorial
+        is RichNode.Quiz -> RichQuizCard(node, inkColor, state)
+        is RichNode.FlashcardDeck -> RichFlashcardDeckCard(node, inkColor, state)
+        is RichNode.Timeline -> RichTimelineCard(node, inkColor)
+        is RichNode.Tabs -> RichTabsCard(node, renderChild)
+        is RichNode.DiffView -> RichDiffViewCard(node, inkColor, callbacks.onCopyText)
+        is RichNode.Checklist -> RichChecklistCard(node, inkColor, state)
+        is RichNode.QuoteCard -> RichQuoteCard(node, inkColor)
+        is RichNode.BentoGrid -> RichBentoGridCard(node, inkColor, renderChild)
+        is RichNode.EntityCard -> RichEntityCard(node, inkColor, state, callbacks)
+        is RichNode.ReactiveCalc -> RichReactiveCalcCard(node, inkColor, state, callbacks, renderChild)
     }
 }
 
@@ -288,8 +311,8 @@ private fun RichMetricsRow(node: RichNode.Metrics, inkColor: Color) {
             node.items.forEach { item ->
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = inkColor.copy(alpha = 0.05f),
-                    border = BorderStroke(1.dp, inkColor.copy(alpha = 0.1f)),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.08f)),
                     modifier = Modifier.widthIn(min = 112.dp),
                 ) {
                     Column(
@@ -317,277 +340,15 @@ private fun RichMetricsRow(node: RichNode.Metrics, inkColor: Color) {
                                 fontWeight = FontWeight.SemiBold,
                             )
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RichChartCard(chart: RichNode.Chart, inkColor: Color) {
-    val seriesColors = remember(chart.series) {
-        chart.series.mapIndexed { idx, s ->
-            parseOptionalHexColor(s.colorHex, RichChartPalette[idx % RichChartPalette.size])
-        }
-    }
-    val pointCount = chart.series.minOfOrNull { it.points.size } ?: return
-    if (pointCount < 2) return
-
-    var visibleFlags by remember(chart) { mutableStateOf(List(chart.series.size) { true }) }
-    var selectedIdx by rememberSaveable(chart.title, pointCount) { mutableIntStateOf(pointCount - 1) }
-    var showData by rememberSaveable(chart.title) { mutableStateOf(false) }
-
-    val activeIndices = chart.series.indices.filter { visibleFlags.getOrElse(it) { true } }
-        .ifEmpty { listOf(0) }
-    val safeIdx = selectedIdx.coerceIn(0, pointCount - 1)
-    val isStacked = chart.stacked || chart.kind == "stacked_bar"
-    val allVals = if (isStacked) {
-        (0 until pointCount).flatMap { pi ->
-            val posSum = activeIndices.sumOf { si -> chart.series[si].points[pi].value.coerceAtLeast(0.0) }
-            val negSum = activeIndices.sumOf { si -> chart.series[si].points[pi].value.coerceAtMost(0.0) }
-            listOf(posSum, negSum)
-        }
-    } else {
-        activeIndices.flatMap { si -> chart.series[si].points.take(pointCount).map { it.value } }
-    }
-    val minV = chart.minY ?: minOf(0.0, allVals.minOrNull() ?: 0.0)
-    val maxV = chart.maxY ?: maxOf(0.0, allVals.maxOrNull() ?: 1.0)
-    val span = (maxV - minV).takeIf { it > 0.0 } ?: 1.0
-
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("rich_chart_card"),
-        shape = RoundedCornerShape(18.dp),
-        color = inkColor.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, inkColor.copy(alpha = 0.12f)),
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (chart.title.isNotBlank()) {
-                Text(
-                    text = chart.title,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = inkColor,
-                )
-            }
-            // Selected point readout
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = chart.series[0].points[safeIdx].label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = inkColor,
-                )
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    activeIndices.forEach { si ->
-                        val s = chart.series[si]
-                        val v = s.points[safeIdx].value
-                        Text(
-                            text = "${s.name}: ${formatChartNumber(v)} ${chart.unit}".trim(),
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                            color = seriesColors[si],
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
-                }
-            }
-
-            if (chart.showLegend && chart.series.size > 1) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    chart.series.forEachIndexed { si, s ->
-                        FilterChip(
-                            selected = visibleFlags.getOrElse(si) { true },
-                            onClick = {
-                                val next = visibleFlags.toMutableList()
-                                if (!next[si] || next.count { it } > 1) {
-                                    next[si] = !next[si]
-                                    visibleFlags = next
-                                }
-                            },
-                            label = { Text(s.name) },
-                        )
-                    }
-                }
-            }
-
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(164.dp)
-                    .pointerInput(pointCount) {
-                        detectTapGestures { offset ->
-                            val frac = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 0.999f)
-                            selectedIdx = (frac * pointCount).toInt().coerceIn(0, pointCount - 1)
-                        }
-                    },
-            ) {
-                val pad = 10.dp.toPx()
-                val cell = size.width / pointCount
-                fun yFor(v: Double): Float = (size.height - pad * 2) * (1f - ((v - minV) / span).toFloat()) + pad
-                val zeroY = yFor(0.0)
-                drawLine(inkColor.copy(alpha = 0.2f), Offset(0f, zeroY), Offset(size.width, zeroY), 1.dp.toPx())
-
-                if (isStacked) {
-                    val barW = (cell * 0.62f).coerceAtLeast(4.dp.toPx())
-                    for (i in 0 until pointCount) {
-                        var posAcc = 0.0
-                        var negAcc = 0.0
-                        activeIndices.forEach { si ->
-                            val v = chart.series[si].points[i].value
-                            val color = seriesColors[si]
-                            val startV: Double
-                            val endV: Double
-                            if (v >= 0.0) {
-                                startV = posAcc
-                                endV = posAcc + v
-                                posAcc = endV
-                            } else {
-                                startV = negAcc
-                                endV = negAcc + v
-                                negAcc = endV
-                            }
-                            val y1 = yFor(startV)
-                            val y2 = yFor(endV)
-                            val top = minOf(y1, y2)
-                            val h = abs(y2 - y1).coerceAtLeast(2.dp.toPx())
-                            drawRoundRect(
-                                color = if (i == safeIdx) color else color.copy(alpha = 0.68f),
-                                topLeft = Offset(cell * i + (cell - barW) / 2f, top),
-                                size = Size(barW, h),
-                                cornerRadius = CornerRadius(3.dp.toPx()),
+                        if (item.sparkline.size >= 2) {
+                            MetricSparkline(
+                                values = item.sparkline,
+                                color = if (item.delta.trimStart().startsWith("-")) ViviCyan else ViviViolet,
+                                modifier = Modifier
+                                    .width(88.dp)
+                                    .height(22.dp)
+                                    .padding(top = 4.dp),
                             )
-                        }
-                    }
-                } else {
-                    activeIndices.forEachIndexed { group, si ->
-                        val pts = chart.series[si].points.take(pointCount)
-                        val color = seriesColors[si]
-                        if (chart.kind == "line" || chart.kind == "area") {
-                            val linePath = Path()
-                            val areaPath = Path()
-                            pts.forEachIndexed { i, p ->
-                                val x = cell * (i + 0.5f)
-                                val y = yFor(p.value)
-                                if (i == 0) {
-                                    linePath.moveTo(x, y)
-                                    areaPath.moveTo(x, zeroY)
-                                    areaPath.lineTo(x, y)
-                                } else {
-                                    linePath.lineTo(x, y)
-                                    areaPath.lineTo(x, y)
-                                }
-                            }
-                            if (chart.kind == "area") {
-                                areaPath.lineTo(cell * (pts.size - 0.5f), zeroY)
-                                areaPath.close()
-                                drawPath(areaPath, color = color.copy(alpha = 0.2f))
-                            }
-                            drawPath(linePath, color = color, style = Stroke(2.5.dp.toPx()))
-                            pts.forEachIndexed { i, p ->
-                                drawCircle(
-                                    color = color,
-                                    radius = if (i == safeIdx) 5.5.dp.toPx() else 3.dp.toPx(),
-                                    center = Offset(cell * (i + 0.5f), yFor(p.value)),
-                                )
-                            }
-                        } else {
-                            val barSlot = (cell * 0.72f) / activeIndices.size
-                            pts.forEachIndexed { i, p ->
-                                val py = yFor(p.value)
-                                val top = minOf(py, zeroY)
-                                val barH = abs(py - zeroY).coerceAtLeast(2.dp.toPx())
-                                drawRoundRect(
-                                    color = if (i == safeIdx) color else color.copy(alpha = 0.55f),
-                                    topLeft = Offset(cell * i + cell * 0.14f + group * barSlot, top),
-                                    size = Size((barSlot * 0.88f).coerceAtLeast(2.dp.toPx()), barH),
-                                    cornerRadius = CornerRadius(4.dp.toPx()),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    text = chart.series[0].points.first().label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = inkColor.copy(alpha = 0.65f),
-                )
-                Text(
-                    text = stringResource(R.string.rich_chart_tap_hint),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = inkColor.copy(alpha = 0.45f),
-                )
-                Text(
-                    text = chart.series[0].points[pointCount - 1].label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = inkColor.copy(alpha = 0.65f),
-                )
-            }
-
-            if (chart.caption.isNotBlank()) {
-                Text(
-                    text = chart.caption,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = inkColor.copy(alpha = 0.72f),
-                )
-            }
-
-            TextButton(onClick = { showData = !showData }) {
-                Text(stringResource(if (showData) R.string.rich_hide_data else R.string.rich_show_data))
-            }
-            AnimatedVisibility(visible = showData) {
-                Column(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    Row(modifier = Modifier.padding(bottom = 4.dp)) {
-                        Text(
-                            text = "—",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = inkColor.copy(alpha = 0.6f),
-                            modifier = Modifier.width(104.dp),
-                        )
-                        activeIndices.forEach { si ->
-                            Text(
-                                text = chart.series[si].name,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = seriesColors[si],
-                                modifier = Modifier.width(96.dp),
-                            )
-                        }
-                    }
-                    for (i in 0 until pointCount) {
-                        HorizontalDivider(color = inkColor.copy(alpha = 0.08f))
-                        Row(
-                            modifier = Modifier
-                                .clickable { selectedIdx = i }
-                                .padding(vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = chart.series[0].points[i].label,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (i == safeIdx) FontWeight.Bold else FontWeight.Normal,
-                                color = inkColor,
-                                modifier = Modifier.width(104.dp),
-                            )
-                            activeIndices.forEach { si ->
-                                Text(
-                                    text = "${formatChartNumber(chart.series[si].points[i].value)} ${chart.unit}".trim(),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                                    color = inkColor.copy(alpha = 0.85f),
-                                    modifier = Modifier.width(96.dp),
-                                )
-                            }
                         }
                     }
                 }
@@ -603,8 +364,8 @@ private fun RichStepsCard(node: RichNode.Steps, inkColor: Color) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = inkColor.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, inkColor.copy(alpha = 0.1f)),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.08f)),
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -694,8 +455,8 @@ private fun RichDetailsCard(node: RichNode.Details, inkColor: Color) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = inkColor.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, inkColor.copy(alpha = 0.1f)),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(0.5.dp, inkColor.copy(alpha = 0.08f)),
     ) {
         Column {
             Row(

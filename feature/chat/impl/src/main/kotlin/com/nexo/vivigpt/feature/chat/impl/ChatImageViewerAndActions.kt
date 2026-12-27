@@ -244,61 +244,102 @@ internal fun UserMessageAttachmentRow(
     onOpenImage: (String, String) -> Unit,
 ) {
     if (attachmentNames.isEmpty()) return
-    Row(
-        modifier = Modifier
-            .padding(bottom = 6.dp)
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        attachmentNames.forEach { name ->
+    val imageEntries = remember(attachmentNames, localImagePaths) {
+        attachmentNames.mapNotNull { name ->
             val path = localImagePaths[name]
-            val bitmap = remember(path) {
-                path?.takeIf { File(it).isFile }?.let {
-                    runCatching { BitmapFactory.decodeFile(it) }.getOrNull()
+            val bitmap = path?.takeIf { File(it).isFile }?.let {
+                runCatching { BitmapFactory.decodeFile(it) }.getOrNull()
+            }
+            if (bitmap != null && path != null) Triple(name, path, bitmap) else null
+        }
+    }
+    val docNames = remember(attachmentNames, imageEntries) {
+        val imageSet = imageEntries.mapTo(hashSetOf()) { it.first }
+        attachmentNames.filterNot { it in imageSet }
+    }
+
+    Column(
+        modifier = Modifier.padding(bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (imageEntries.size == 1 && docNames.isEmpty()) {
+            val (name, path, bitmap) = imageEntries.first()
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(0.5.dp, bubbleContentColor.copy(alpha = 0.18f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .size(width = 216.dp, height = 148.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onOpenImage(path, name) }
+                    .testTag("user_image_thumb"),
+            ) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        } else if (imageEntries.isNotEmpty()) {
+            val cols = if (imageEntries.size == 2) 2 else 3
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                imageEntries.chunked(cols).forEach { rowItems ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        rowItems.forEach { (name, path, bitmap) ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(0.5.dp, bubbleContentColor.copy(alpha = 0.18f)),
+                                modifier = Modifier
+                                    .size(72.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onOpenImage(path, name) }
+                                    .testTag("user_image_thumb"),
+                            ) {
+                                Image(
+                                    bitmap = bitmap.asImageBitmap(),
+                                    contentDescription = name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
+                    }
                 }
             }
-            if (bitmap != null && path != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, bubbleContentColor.copy(alpha = 0.2f)),
-                    modifier = Modifier
-                        .size(76.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onOpenImage(path, name) }
-                        .testTag("user_image_thumb"),
-                ) {
-                    Image(
-                        bitmap = bitmap.asImageBitmap(),
-                        contentDescription = name,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = bubbleContentColor.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, bubbleContentColor.copy(alpha = 0.18f)),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        }
+
+        if (docNames.isNotEmpty()) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                docNames.forEach { name ->
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = bubbleContentColor.copy(alpha = 0.12f),
+                        border = BorderStroke(0.5.dp, bubbleContentColor.copy(alpha = 0.18f)),
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Description,
-                            contentDescription = null,
-                            tint = bubbleContentColor.copy(alpha = 0.85f),
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = name,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = bubbleContentColor.copy(alpha = 0.9f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Description,
+                                contentDescription = null,
+                                tint = bubbleContentColor.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = bubbleContentColor.copy(alpha = 0.9f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

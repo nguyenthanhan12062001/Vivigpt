@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.Memory
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Refresh
@@ -60,6 +61,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.nexo.vivigpt.core.common.ThinkingSpecs
 import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.designsystem.theme.ViviCyan
@@ -67,7 +69,10 @@ import com.nexo.vivigpt.core.designsystem.theme.ViviIndigo
 import com.nexo.vivigpt.core.designsystem.theme.ViviViolet
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.CatalogModelInfo
+import com.nexo.vivigpt.core.model.DefaultModelCatalog
 import com.nexo.vivigpt.core.model.ModelFilterTab
+import com.nexo.vivigpt.core.model.ModelOption
+import com.nexo.vivigpt.core.model.ThinkingLevelOption
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -200,6 +205,82 @@ internal fun ModelPickerSheet(
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
+                FilterChip(
+                    selected = false,
+                    onClick = {
+                        onDismiss()
+                        onEvent(ChatUiEvent.OpenArena())
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.CompareArrows,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    label = { Text(stringResource(R.string.arena_compare_btn)) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("model_picker_compare_arena"),
+                )
+            }
+
+            if (state.activeModelSupportsThinking) {
+                val levels = ThinkingSpecs.supportedLevelsFor(state.settings.activeModelId)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = stringResource(R.string.chat_thinking_level) + ":",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onSurfaceVariant,
+                    )
+                    levels.forEach { level ->
+                        FilterChip(
+                            selected = state.settings.thinkingLevel == level,
+                            onClick = { onEvent(ChatUiEvent.SetThinkingLevel(level)) },
+                            label = { Text(level.label) },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("model_picker_thinking_${level.name.lowercase()}"),
+                        )
+                    }
+                }
+            }
+
+            val mergedByokOptions = remember(
+                state.discoveredGeminiModels,
+                state.settings.geminiByokModelId,
+            ) {
+                val byId = LinkedHashMap<String, ModelOption>()
+                state.discoveredGeminiModels.forEach { d ->
+                    byId[d.id] = ModelOption(
+                        id = d.id,
+                        displayName = d.displayName,
+                        provider = AiProviderKind.GEMINI_BYOK,
+                        badgeText = "BYOK",
+                        supportsThinking = d.supportsThinking,
+                        contextLength = d.inputTokenLimit,
+                    )
+                }
+                DefaultModelCatalog.geminiByokModels.forEach { def ->
+                    byId.putIfAbsent(def.id, def)
+                }
+                val customId = state.settings.geminiByokModelId.trim()
+                if (customId.isNotEmpty() && !byId.containsKey(customId)) {
+                    byId[customId] = ModelOption(
+                        id = customId,
+                        displayName = customId,
+                        provider = AiProviderKind.GEMINI_BYOK,
+                        badgeText = "BYOK",
+                        supportsThinking = ThinkingSpecs.supportsThinkingConfig(customId),
+                    )
+                }
+                byId.values.toList()
             }
 
             LazyColumn(
@@ -208,6 +289,31 @@ internal fun ModelPickerSheet(
                     .heightIn(max = 460.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
+                if (state.modelFilterTab == ModelFilterTab.ALL && needle.isEmpty()) {
+                    item {
+                        val preferredAutoProvider = when {
+                            state.settings.geminiByokEnabled && state.settings.geminiByokKey.isNotBlank() ->
+                                AiProviderKind.GEMINI_BYOK
+                            state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled ->
+                                AiProviderKind.GEMINI_FREE_FIREBASE
+                            state.settings.kiloGatewayEnabled -> AiProviderKind.KILO_GATEWAY
+                            else -> AiProviderKind.LOCAL_GGUF
+                        }
+                        PathwayPickerRow(
+                            title = stringResource(R.string.model_auto_router_title),
+                            subtitle = stringResource(R.string.model_auto_router_sub),
+                            badgeText = stringResource(R.string.model_auto_router_badge),
+                            badgeColor = ViviIndigo,
+                            selected = state.settings.activeModelId == DefaultModelCatalog.AUTO_ROUTER_MODEL_ID,
+                            icon = Icons.Outlined.AutoAwesome,
+                            iconTint = ViviIndigo,
+                            testTag = "pathway_auto_router",
+                            onClick = {
+                                onSelectModel(preferredAutoProvider, DefaultModelCatalog.AUTO_ROUTER_MODEL_ID)
+                            },
+                        )
+                    }
+                }
                 if (state.modelFilterTab == ModelFilterTab.ALL && needle.isEmpty() && state.firebaseBuildEnabled) {
                     item {
                         val firebaseEnabled = state.firebaseBuildEnabled && state.settings.firebaseFreeEnabled
@@ -218,7 +324,8 @@ internal fun ModelPickerSheet(
                                 if (firebaseEnabled) R.string.model_gemini_free_badge else R.string.model_firebase_disabled_badge,
                             ),
                             badgeColor = if (firebaseEnabled) glass.success else scheme.error,
-                            selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE,
+                            selected = state.settings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE &&
+                                state.settings.activeModelId != DefaultModelCatalog.AUTO_ROUTER_MODEL_ID,
                             icon = Icons.Outlined.AutoAwesome,
                             iconTint = ViviCyan,
                             testTag = "pathway_gemini_free",
@@ -226,8 +333,8 @@ internal fun ModelPickerSheet(
                         )
                     }
                 }
-                val hasKey = state.settings.geminiByokKey.isNotBlank()
-                val byokModels = com.nexo.vivigpt.core.model.DefaultModelCatalog.geminiByokModels.filter { option ->
+                val hasKey = state.settings.geminiByokKey.isNotBlank() && state.settings.geminiByokEnabled
+                val byokModels = mergedByokOptions.filter { option ->
                     val key = "${AiProviderKind.GEMINI_BYOK.name}::${option.id}"
                     val matchesTab = when (state.modelFilterTab) {
                         ModelFilterTab.ALL -> true
@@ -242,6 +349,7 @@ internal fun ModelPickerSheet(
                 }
                 items(byokModels, key = { "byok_${it.id}" }) { option ->
                     val isSelected = state.settings.activeProvider == AiProviderKind.GEMINI_BYOK &&
+                        state.settings.activeModelId != DefaultModelCatalog.AUTO_ROUTER_MODEL_ID &&
                         (state.settings.activeModelId == option.id ||
                             (state.settings.activeModelId.isBlank() && state.settings.geminiByokModelId == option.id))
                     PathwayPickerRow(

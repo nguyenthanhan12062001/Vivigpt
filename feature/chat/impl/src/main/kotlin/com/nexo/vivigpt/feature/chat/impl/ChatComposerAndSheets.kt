@@ -42,12 +42,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Public
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,23 +73,23 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.designsystem.theme.LocalViviGlass
 import com.nexo.vivigpt.core.model.SearchDepth
 import com.nexo.vivigpt.core.model.SteeringMode
+import com.nexo.vivigpt.core.model.ThinkingLevelOption
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -107,30 +111,31 @@ internal fun ChatComposerDock(
     val density = LocalDensity.current
 
     var focused by remember { mutableStateOf(false) }
-    var stacked by remember { mutableStateOf(false) }
-    var besideButtonsWidth by remember { mutableFloatStateOf(0f) }
     var settledText by remember { mutableStateOf(state.composerText) }
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
     var cancelArmed by remember { mutableStateOf(false) }
+    var webMenuOpen by remember { mutableStateOf(false) }
+    var thinkMenuOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.composerText) {
-        if (state.composerText.isEmpty()) stacked = false
-        delay(900L)
+        delay(650L)
         settledText = state.composerText
     }
     val typingPaused = settledText == state.composerText
+    val canShowImprove = state.composerText.trim().length >= 15 &&
+        !state.isGenerating &&
+        !state.composerText.trimStart().startsWith("/")
     val improveShown by animateFloatAsState(
-        targetValue = if (typingPaused) 1f else 0f,
-        animationSpec = if (typingPaused) {
-            spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMediumLow)
+        targetValue = if (typingPaused && canShowImprove) 1f else 0f,
+        animationSpec = if (typingPaused && canShowImprove) {
+            spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow)
         } else {
             tween(120)
         },
         label = "improveShown",
     )
 
-    val cancelDistancePx = with(density) { ComposerCancelDistance.toPx() }
     val lockDistancePx = with(density) { ComposerLockDistance.toPx() }
     val lockProgress = (-dragY / lockDistancePx).coerceIn(0f, 1f)
 
@@ -173,12 +178,7 @@ internal fun ChatComposerDock(
         label = "composerInset",
     )
     val pillCorner by animateDpAsState(
-        targetValue = when {
-            isVoiceActive -> 30.dp
-            stacked -> 24.dp
-            expanded -> 30.dp
-            else -> 28.dp
-        },
+        targetValue = if (isVoiceActive) 28.dp else 26.dp,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
         label = "composerCorner",
     )
@@ -191,7 +191,7 @@ internal fun ChatComposerDock(
         targetValue = when {
             isVoiceActive && cancelArmed -> scheme.error.copy(alpha = 0.70f)
             isVoiceActive -> scheme.primary.copy(alpha = 0.55f)
-            expanded -> scheme.primary.copy(alpha = 0.60f)
+            expanded -> scheme.primary.copy(alpha = 0.45f)
             else -> glass.glassBorder
         },
         animationSpec = tween(180),
@@ -244,62 +244,73 @@ internal fun ChatComposerDock(
                 ComposerSlashMenu(
                     rawInput = state.composerText,
                     onSelect = { cmd ->
-                    when (cmd) {
-                        QuickSlashCommand.BTW -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SetSideQuestionOpen(true))
+                        when (cmd) {
+                            QuickSlashCommand.BTW -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SetSideQuestionOpen(true))
+                            }
+                            QuickSlashCommand.DEEP -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
+                            }
+                            QuickSlashCommand.PLAN -> onEvent(ChatUiEvent.ComposerTextChanged("/plan "))
+                            QuickSlashCommand.GOAL -> onEvent(ChatUiEvent.ComposerTextChanged("/goal "))
+                            QuickSlashCommand.REMIND -> onEvent(ChatUiEvent.ComposerTextChanged("/remind "))
+                            QuickSlashCommand.ALARM -> onEvent(ChatUiEvent.ComposerTextChanged("/alarm "))
+                            QuickSlashCommand.TIMER -> onEvent(ChatUiEvent.ComposerTextChanged("/timer "))
+                            QuickSlashCommand.RECALL -> onEvent(ChatUiEvent.ComposerTextChanged("/recall "))
+                            QuickSlashCommand.TOOLS -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SendMessage("/tools"))
+                            }
+                            QuickSlashCommand.IMPROVE -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.RequestImprovePrompt)
+                            }
+                            QuickSlashCommand.COMPACT -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.CompactCurrentSession)
+                            }
+                            QuickSlashCommand.AUTOCOMPACT -> onEvent(ChatUiEvent.ComposerTextChanged("/autocompact 24000"))
+                            QuickSlashCommand.CONTEXT, QuickSlashCommand.COST -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.ToggleContextDialog(true))
+                            }
+                            QuickSlashCommand.MODELS -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SetModelPickerOpen(true))
+                            }
+                            QuickSlashCommand.AGENTS -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SetAgentsSheetOpen(true))
+                            }
+                            QuickSlashCommand.ENV -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SendMessage("/env"))
+                            }
+                            QuickSlashCommand.DOCTOR -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SendMessage("/doctor"))
+                            }
+                            QuickSlashCommand.ARENA -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.OpenArena())
+                            }
+                            QuickSlashCommand.IMAGINE -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged("/imagine "))
+                            }
+                            QuickSlashCommand.VOICE -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.SetRealtimeVoiceOpen(true))
+                            }
+                            QuickSlashCommand.CLEAR -> {
+                                onEvent(ChatUiEvent.ComposerTextChanged(""))
+                                onEvent(ChatUiEvent.ClearCurrentSession)
+                            }
                         }
-                        QuickSlashCommand.DEEP -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
-                        }
-                        QuickSlashCommand.PLAN -> onEvent(ChatUiEvent.ComposerTextChanged("/plan "))
-                        QuickSlashCommand.GOAL -> onEvent(ChatUiEvent.ComposerTextChanged("/goal "))
-                        QuickSlashCommand.REMIND -> onEvent(ChatUiEvent.ComposerTextChanged("/remind "))
-                        QuickSlashCommand.ALARM -> onEvent(ChatUiEvent.ComposerTextChanged("/alarm "))
-                        QuickSlashCommand.TIMER -> onEvent(ChatUiEvent.ComposerTextChanged("/timer "))
-                        QuickSlashCommand.RECALL -> onEvent(ChatUiEvent.ComposerTextChanged("/recall "))
-                        QuickSlashCommand.TOOLS -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SendMessage("/tools"))
-                        }
-                        QuickSlashCommand.IMPROVE -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.RequestImprovePrompt)
-                        }
-                        QuickSlashCommand.COMPACT -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.CompactCurrentSession)
-                        }
-                        QuickSlashCommand.AUTOCOMPACT -> onEvent(ChatUiEvent.ComposerTextChanged("/autocompact 24000"))
-                        QuickSlashCommand.CONTEXT, QuickSlashCommand.COST -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.ToggleContextDialog(true))
-                        }
-                        QuickSlashCommand.MODELS -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SetModelPickerOpen(true))
-                        }
-                        QuickSlashCommand.AGENTS -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SetAgentsSheetOpen(true))
-                        }
-                        QuickSlashCommand.ENV -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SendMessage("/env"))
-                        }
-                        QuickSlashCommand.DOCTOR -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.SendMessage("/doctor"))
-                        }
-                        QuickSlashCommand.CLEAR -> {
-                            onEvent(ChatUiEvent.ComposerTextChanged(""))
-                            onEvent(ChatUiEvent.ClearCurrentSession)
-                        }
-                    }
-                },
-            )
-        }
+                    },
+                )
+            }
         }
 
         if (state.showOfflineWebSearchToggle) {
@@ -307,7 +318,7 @@ internal fun ChatComposerDock(
             Surface(
                 shape = RoundedCornerShape(50),
                 color = glass.glassSurfaceElevated,
-                border = BorderStroke(1.dp, glass.glassBorder),
+                border = BorderStroke(0.5.dp, glass.glassBorder),
                 modifier = Modifier
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(50))
@@ -346,11 +357,11 @@ internal fun ChatComposerDock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .widthIn(max = 720.dp)
+                .widthIn(max = 740.dp)
                 .padding(horizontal = outerHorizontalPadding)
                 .shadow(pillElevation, pillShape, clip = false)
                 .background(pillFill, pillShape)
-                .border(1.dp, outlineColor, pillShape)
+                .border(0.5.dp, outlineColor, pillShape)
                 .then(
                     if (isVoiceActive) {
                         Modifier
@@ -363,7 +374,71 @@ internal fun ChatComposerDock(
                 )
                 .testTag("message_composer"),
         ) {
-            if (!isVoiceActive) {
+            if (isVoiceActive) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    DiscardRecordingButton(onClick = onCancelVoice)
+                    Box(modifier = Modifier.weight(1f)) {
+                        VoiceRecorderCapsule(
+                            locked = isVoiceLocked,
+                            cancelArmed = cancelArmed,
+                            amplitude = voiceAmplitude,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier.width(voiceSlotWidth.coerceAtLeast(0.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (!voiceTransition.currentState && !voiceTransition.targetState) {
+                            Box(contentAlignment = Alignment.Center) {
+                                VoiceLockRail(
+                                    visible = !isVoiceLocked && !cancelArmed,
+                                    progress = lockProgress,
+                                )
+                                ComposerMicButton(
+                                    recording = true,
+                                    cancelArmed = cancelArmed,
+                                    dragX = dragX,
+                                    dragY = dragY,
+                                    onTapLock = onTapVoice,
+                                    onStartHold = onStartVoiceHold,
+                                    onFinish = onFinishVoice,
+                                    onCancel = onCancelVoice,
+                                    onLock = { onEvent(ChatUiEvent.SetVoiceListening(true, locked = true)) },
+                                    onCancelArmedChange = { cancelArmed = it },
+                                    onDrag = { x, y ->
+                                        dragX = x
+                                        dragY = y
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    if (!isVoiceLocked) {
+                        Spacer(Modifier.size(48.dp))
+                    } else {
+                        ComposerPrimaryActionButton(
+                            canSend = canSend,
+                            showStopOnly = showStopOnly,
+                            showQueueSend = showQueueSend,
+                            isVoiceLocked = true,
+                            onSend = { onEvent(ChatUiEvent.SendMessage()) },
+                            onSendWithSteering = { mode ->
+                                onEvent(ChatUiEvent.SetSteeringMode(mode))
+                                onEvent(ChatUiEvent.SendMessage())
+                            },
+                            onStopGeneration = { onEvent(ChatUiEvent.StopGeneration) },
+                            onStopVoice = onFinishVoice,
+                        )
+                    }
+                }
+            } else {
                 ComposerAttachmentTray(
                     pendingAttachments = state.pendingAttachments,
                     fallbackFileNames = state.attachedFileNames,
@@ -371,156 +446,222 @@ internal fun ChatComposerDock(
                     onRemoveAttachment = { name -> onEvent(ChatUiEvent.RemoveAttachmentName(name)) },
                     onClearQuote = { onEvent(ChatUiEvent.SetQuoteSnippet(null)) },
                 )
-            }
 
-            ComposerInputLayout(
-                stacked = stacked && !isVoiceActive,
-                bottomAligned = !isVoiceActive && stacked,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = if (isVoiceActive) 58.dp else 54.dp)
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-            ) {
-                Box(
+                val inputTextStyle = MaterialTheme.typography.bodyLarge.copy(
+                    color = scheme.onSurface,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        LineHeightStyle.Alignment.Center,
+                        LineHeightStyle.Trim.None,
+                    ),
+                )
+                val inputDescription = stringResource(R.string.composer_hint)
+
+                BasicTextField(
+                    value = state.composerText,
+                    onValueChange = { onEvent(ChatUiEvent.ComposerTextChanged(it)) },
+                    maxLines = 6,
+                    textStyle = inputTextStyle,
+                    cursorBrush = SolidColor(scheme.primary),
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Default,
+                    ),
                     modifier = Modifier
-                        .layoutId(ComposerSlot.LEADING)
-                        .size(48.dp),
-                    contentAlignment = Alignment.Center,
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp, max = 148.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)
+                        .onFocusChanged { focused = it.isFocused }
+                        .semantics { contentDescription = inputDescription }
+                        .contentReceiver(receiveContentListener)
+                        .onPreviewKeyEvent { event ->
+                            if (event.isCtrlPressed &&
+                                (event.key == Key.Enter || event.key == Key.NumPadEnter)
+                            ) {
+                                if (event.type == KeyEventType.KeyUp && canSend) {
+                                    onEvent(ChatUiEvent.SendMessage())
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        .testTag("composer_text_input"),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (state.composerText.isEmpty()) {
+                                Text(
+                                    text = stringResource(R.string.composer_hint),
+                                    style = inputTextStyle,
+                                    color = scheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Layout(
+                                content = { innerTextField() },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { measurables, constraints ->
+                                val width = if (constraints.hasBoundedWidth) {
+                                    constraints.maxWidth
+                                } else {
+                                    constraints.minWidth
+                                }
+                                val placeable = measurables.firstOrNull()?.measure(
+                                    constraints.copy(minWidth = width, maxWidth = width),
+                                )
+                                layout(width, placeable?.height ?: 0) {
+                                    placeable?.place(0, 0)
+                                }
+                            }
+                        }
+                    },
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 6.dp, end = 6.dp, top = 2.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    if (isVoiceActive) {
-                        DiscardRecordingButton(onClick = onCancelVoice)
-                    } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         ComposerContextPlusButton(
                             contextFill = state.estimatedContextFill,
-                            showVoiceInMenu = isVoiceLocked,
+                            showVoiceInMenu = false,
                             onPickImage = onPickImage,
                             onPickDocument = onPickDocument,
                             onOpenSideQuestion = { onEvent(ChatUiEvent.SetSideQuestionOpen(true)) },
                             onOpenContextDialog = { onEvent(ChatUiEvent.ToggleContextDialog(true)) },
                             onVoiceFromMenu = onTapVoice,
+                            onOpenRealtimeVoice = { onEvent(ChatUiEvent.SetRealtimeVoiceOpen(true)) },
                         )
-                    }
-                }
 
-                Box(modifier = Modifier.layoutId(ComposerSlot.FIELD)) {
-                    if (isVoiceActive) {
-                        VoiceRecorderCapsule(
-                            locked = isVoiceLocked,
-                            cancelArmed = cancelArmed,
-                            amplitude = voiceAmplitude,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        val inputTextStyle = MaterialTheme.typography.bodyLarge.copy(
-                            color = scheme.onSurface,
-                            platformStyle = PlatformTextStyle(includeFontPadding = false),
-                            lineHeightStyle = LineHeightStyle(
-                                LineHeightStyle.Alignment.Center,
-                                LineHeightStyle.Trim.None,
-                            ),
-                        )
-                        val inputPadding = 10.dp
-                        val heightLimit = 140.dp
-                        var measuredLineHeight by remember(density, inputTextStyle) {
-                            mutableStateOf<Dp?>(null)
-                        }
-                        val lineHeight = measuredLineHeight ?: with(density) { inputTextStyle.lineHeight.toDp() }
-                        val visibleLines = ((heightLimit - inputPadding * 2) / lineHeight).toInt().coerceIn(1, 5)
-                        val inputDescription = stringResource(R.string.composer_hint)
-
-                        BasicTextField(
-                            value = state.composerText,
-                            onValueChange = { onEvent(ChatUiEvent.ComposerTextChanged(it)) },
-                            onTextLayout = { result ->
-                                if (!stacked) besideButtonsWidth = result.size.width.toFloat()
-                                stacked = if (!stacked) {
-                                    result.lineCount > 1
-                                } else {
-                                    !(result.lineCount == 1 && result.getLineRight(0) < besideButtonsWidth * 0.85f)
-                                }
-                                if (result.lineCount > 0) {
-                                    measuredLineHeight = with(density) {
-                                        (result.getLineBottom(0) - result.getLineTop(0)).toDp()
-                                    }
-                                }
-                            },
-                            maxLines = visibleLines,
-                            textStyle = inputTextStyle,
-                            cursorBrush = SolidColor(scheme.primary),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                                imeAction = ImeAction.Default,
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = lineHeight * visibleLines + inputPadding * 2)
-                                .padding(horizontal = if (stacked) 12.dp else 6.dp)
-                                .onFocusChanged { focused = it.isFocused }
-                                .semantics { contentDescription = inputDescription }
-                                .contentReceiver(receiveContentListener)
-                                .onPreviewKeyEvent { event ->
-                                    if (event.isCtrlPressed &&
-                                        (event.key == Key.Enter || event.key == Key.NumPadEnter)
-                                    ) {
-                                        if (event.type == KeyEventType.KeyUp && canSend) {
-                                            onEvent(ChatUiEvent.SendMessage())
-                                        }
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                }
-                                .testTag("composer_text_input"),
-                            decorationBox = { innerTextField ->
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 44.dp)
-                                        .padding(vertical = inputPadding),
-                                    contentAlignment = Alignment.CenterStart,
+                        Box {
+                            val webActive = state.settings.searchDepth != SearchDepth.OFF
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = if (webActive) scheme.secondaryContainer else scheme.surfaceContainerLow,
+                                border = BorderStroke(
+                                    0.5.dp,
+                                    if (webActive) scheme.primary.copy(alpha = 0.45f) else glass.glassBorder,
+                                ),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { webMenuOpen = true }
+                                    .testTag("search_depth_button"),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
-                                    if (state.composerText.isEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Public,
+                                        contentDescription = stringResource(R.string.chat_search_depth),
+                                        tint = if (webActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                    Text(
+                                        text = when (state.settings.searchDepth) {
+                                            SearchDepth.OFF -> stringResource(R.string.composer_chip_web)
+                                            else -> localizedSearchDepthTitle(state.settings.searchDepth)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = if (webActive) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (webActive) scheme.onSecondaryContainer else scheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = webMenuOpen,
+                                onDismissRequest = { webMenuOpen = false },
+                            ) {
+                                SearchDepth.entries.forEach { depth ->
+                                    DropdownMenuItem(
+                                        text = { Text(localizedSearchDepthTitle(depth)) },
+                                        trailingIcon = {
+                                            if (state.settings.searchDepth == depth) {
+                                                Text("✓", color = scheme.primary, fontWeight = FontWeight.Bold)
+                                            }
+                                        },
+                                        onClick = {
+                                            webMenuOpen = false
+                                            onEvent(ChatUiEvent.SetSearchDepth(depth))
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        if (state.activeModelSupportsThinking) {
+                            Box {
+                                val thinkActive = state.settings.thinkingLevel != ThinkingLevelOption.OFF
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = if (thinkActive) scheme.primaryContainer.copy(alpha = 0.72f) else scheme.surfaceContainerLow,
+                                    border = BorderStroke(
+                                        0.5.dp,
+                                        if (thinkActive) scheme.primary.copy(alpha = 0.45f) else glass.glassBorder,
+                                    ),
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .clickable { thinkMenuOpen = true }
+                                        .testTag("thinking_level_chip"),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Psychology,
+                                            contentDescription = stringResource(R.string.composer_chip_think),
+                                            tint = if (thinkActive) scheme.primary else scheme.onSurfaceVariant,
+                                            modifier = Modifier.size(15.dp),
+                                        )
                                         Text(
-                                            text = stringResource(R.string.composer_hint),
-                                            style = inputTextStyle,
-                                            color = scheme.onSurfaceVariant,
+                                            text = stringResource(R.string.composer_chip_think),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (thinkActive) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (thinkActive) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
                                         )
-                                    }
-                                    Layout(
-                                        content = { innerTextField() },
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) { measurables, constraints ->
-                                        val width = if (constraints.hasBoundedWidth) {
-                                            constraints.maxWidth
-                                        } else {
-                                            constraints.minWidth
-                                        }
-                                        val placeable = measurables.firstOrNull()?.measure(
-                                            constraints.copy(minWidth = width, maxWidth = width),
-                                        )
-                                        layout(width, placeable?.height ?: 0) {
-                                            placeable?.place(0, 0)
-                                        }
                                     }
                                 }
-                            },
-                        )
+                                DropdownMenu(
+                                    expanded = thinkMenuOpen,
+                                    onDismissRequest = { thinkMenuOpen = false },
+                                ) {
+                                    ThinkingLevelOption.entries.forEach { level ->
+                                        DropdownMenuItem(
+                                            text = { Text(level.name.lowercase().replaceFirstChar { it.uppercase() }) },
+                                            trailingIcon = {
+                                                if (state.settings.thinkingLevel == level) {
+                                                    Text("✓", color = scheme.primary, fontWeight = FontWeight.Bold)
+                                                }
+                                            },
+                                            onClick = {
+                                                thinkMenuOpen = false
+                                                onEvent(ChatUiEvent.SetThinkingLevel(level))
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
-                }
 
-                if (!isVoiceActive &&
-                    state.composerText.isNotBlank() &&
-                    !state.isGenerating &&
-                    !state.composerText.trimStart().startsWith("/")
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .layoutId(ComposerSlot.IMPROVE)
-                            .size(48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         if (improveShown > 0.01f) {
                             ComposerImproveButton(
                                 onClick = {
@@ -536,55 +677,29 @@ internal fun ChatComposerDock(
                                 },
                             )
                         }
-                    }
-                }
 
-                Box(
-                    modifier = Modifier
-                        .layoutId(ComposerSlot.VOICE)
-                        .width(voiceSlotWidth.coerceAtLeast(0.dp)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (!voiceTransition.currentState && !voiceTransition.targetState) {
-                        Box(contentAlignment = Alignment.Center) {
-                            VoiceLockRail(
-                                visible = isVoiceActive && !isVoiceLocked && !cancelArmed,
-                                progress = lockProgress,
-                            )
-                            ComposerMicButton(
-                                recording = isVoiceActive,
-                                cancelArmed = cancelArmed,
-                                dragX = dragX,
-                                dragY = dragY,
-                                onTapLock = onTapVoice,
-                                onStartHold = onStartVoiceHold,
-                                onFinish = onFinishVoice,
-                                onCancel = onCancelVoice,
-                                onLock = { onEvent(ChatUiEvent.SetVoiceListening(true, locked = true)) },
-                                onCancelArmedChange = { cancelArmed = it },
-                                onDrag = { x, y ->
-                                    dragX = x
-                                    dragY = y
-                                },
-                            )
-                        }
-                    }
-                }
+                        ComposerMicButton(
+                            recording = false,
+                            cancelArmed = cancelArmed,
+                            dragX = dragX,
+                            dragY = dragY,
+                            onTapLock = onTapVoice,
+                            onStartHold = onStartVoiceHold,
+                            onFinish = onFinishVoice,
+                            onCancel = onCancelVoice,
+                            onLock = { onEvent(ChatUiEvent.SetVoiceListening(true, locked = true)) },
+                            onCancelArmedChange = { cancelArmed = it },
+                            onDrag = { x, y ->
+                                dragX = x
+                                dragY = y
+                            },
+                        )
 
-                Box(
-                    modifier = Modifier
-                        .layoutId(ComposerSlot.SEND)
-                        .size(48.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isVoiceActive && !isVoiceLocked) {
-                        Spacer(Modifier.size(48.dp))
-                    } else {
                         ComposerPrimaryActionButton(
                             canSend = canSend,
                             showStopOnly = showStopOnly,
                             showQueueSend = showQueueSend,
-                            isVoiceLocked = isVoiceLocked,
+                            isVoiceLocked = false,
                             onSend = { onEvent(ChatUiEvent.SendMessage()) },
                             onSendWithSteering = { mode ->
                                 onEvent(ChatUiEvent.SetSteeringMode(mode))
@@ -599,3 +714,4 @@ internal fun ChatComposerDock(
         }
     }
 }
+

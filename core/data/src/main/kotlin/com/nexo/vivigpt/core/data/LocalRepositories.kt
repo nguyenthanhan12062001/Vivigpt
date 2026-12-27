@@ -54,6 +54,8 @@ class LocalChatRepository(
         _messages.map { it[sessionId].orEmpty() }
 
     private val _todos = MutableStateFlow<Map<String, List<com.nexo.vivigpt.core.model.TodoItem>>>(emptyMap())
+    private val _richUiStates = MutableStateFlow<Map<String, Map<String, String>>>(emptyMap())
+    private val _docChunks = MutableStateFlow<Map<String, List<Pair<String, String>>>>(emptyMap())
 
     override fun observeTodos(sessionId: String): Flow<List<com.nexo.vivigpt.core.model.TodoItem>> =
         _todos.map { it[sessionId].orEmpty() }
@@ -192,6 +194,40 @@ class LocalChatRepository(
         }
     }
 
+    override fun observeRichUiStates(messageId: String): Flow<Map<String, String>> =
+        _richUiStates.map { it[messageId].orEmpty() }
+
+    override suspend fun saveRichUiState(messageId: String, blockId: String, stateJson: String) = mutex.withLock {
+        val prev = _richUiStates.value[messageId].orEmpty()
+        _richUiStates.value = _richUiStates.value + (messageId to (prev + (blockId to stateJson)))
+    }
+
+    override suspend fun saveSnippet(sessionId: String, snippetId: String, title: String, content: String) = mutex.withLock {
+        val item = SavedAnswer(
+            id = snippetId,
+            sessionId = sessionId,
+            title = title.take(80).ifBlank { "Pinned Snippet" },
+            content = content,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        _savedAnswers.value = listOf(item) + _savedAnswers.value.filterNot { it.id == snippetId }
+        persist()
+    }
+
+    override suspend fun saveDocChunks(sessionId: String, docName: String, chunks: List<String>) = mutex.withLock {
+        val prev = _docChunks.value[sessionId].orEmpty()
+        val added = chunks.mapIndexed { idx, body -> "$docName #${idx + 1}" to body }
+        _docChunks.value = _docChunks.value + (sessionId to (prev + added))
+    }
+
+    override suspend fun searchDocChunks(sessionId: String, query: String, limit: Int): List<Pair<String, String>> {
+        val tokens = query.lowercase().split(Regex("\\s+")).filter { it.length >= 2 }
+        if (tokens.isEmpty()) return emptyList()
+        return _docChunks.value[sessionId].orEmpty()
+            .filter { (_, body) -> tokens.any { tok -> body.lowercase().contains(tok) } }
+            .take(limit)
+    }
+
     private fun refreshSummary(sessionId: String, latestMessage: ChatMessage) {
         val now = System.currentTimeMillis()
         _sessions.value = _sessions.value.map { session ->
@@ -246,7 +282,11 @@ class LocalMemoryRepository(
     private val _memories = MutableStateFlow(load())
     override val memories: StateFlow<List<MemoryEntry>> = _memories.asStateFlow()
 
-    override suspend fun addMemory(content: String, category: MemoryCategory): MemoryEntry? =
+    override suspend fun addMemory(
+        content: String,
+        category: MemoryCategory,
+        sourceSessionId: String?,
+    ): MemoryEntry? =
         mutex.withLock {
             val trimmed = content.trim()
             if (trimmed.isEmpty()) return@withLock null
@@ -268,6 +308,7 @@ class LocalMemoryRepository(
                 useCount = 1,
                 lastUsedAtMs = now,
                 section = MemoryPolicy.sectionLabel(category),
+                sourceSessionId = sourceSessionId,
             )
             _memories.value = listOf(entry) + _memories.value
             persist()

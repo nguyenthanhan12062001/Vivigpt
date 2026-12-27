@@ -1,6 +1,7 @@
 package com.nexo.vivigpt.feature.chat.impl
 
 import android.annotation.SuppressLint
+import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -19,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Preview
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,11 +29,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,10 +63,14 @@ internal fun ArtifactPreviewCard(
     source: String,
     inkColor: Color,
     onCopy: (String) -> Unit,
+    onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
 ) {
     val normLang = language.lowercase().trim()
     val isDark = LocalViviGlass.current.isDark
     var fullscreenOpen by remember { mutableStateOf(false) }
+    var measuredHeightDp by remember(normLang, source) {
+        mutableIntStateOf(if (normLang in setOf("latex", "math", "tex")) 108 else 210)
+    }
 
     val badgeLabel = when (normLang) {
         "svg" -> "SVG"
@@ -130,21 +138,37 @@ internal fun ArtifactPreviewCard(
             SandboxedArtifactWebView(
                 html = htmlPayload,
                 allowInlineScript = normLang in setOf("html", "htm"),
+                onMeasuredHeightDp = { h -> measuredHeightDp = h.coerceIn(96, 460) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (normLang in setOf("latex", "math", "tex")) 108.dp else 210.dp),
+                    .height(measuredHeightDp.dp),
             )
 
-            FilledTonalButton(
-                onClick = { fullscreenOpen = true },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .align(Alignment.End)
-                    .testTag("artifact_open_sheet_button"),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Outlined.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.artifact_fullscreen))
+                if (onOpenCanvas != null) {
+                    OutlinedButton(
+                        onClick = { onOpenCanvas(language, source) },
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("artifact_open_canvas_button"),
+                    ) {
+                        Icon(Icons.Outlined.EditNote, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.rich_open_canvas))
+                    }
+                }
+                FilledTonalButton(
+                    onClick = { fullscreenOpen = true },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("artifact_open_sheet_button"),
+                ) {
+                    Icon(Icons.Outlined.OpenInFull, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.artifact_fullscreen))
+                }
             }
         }
     }
@@ -209,11 +233,21 @@ private fun ArtifactFullscreenSheet(
     }
 }
 
+private class ViviHeightBridge(
+    private val onHeightDp: (Int) -> Unit,
+) {
+    @JavascriptInterface
+    fun reportHeight(heightPx: Int) {
+        if (heightPx > 0) onHeightDp(heightPx)
+    }
+}
+
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun SandboxedArtifactWebView(
+internal fun SandboxedArtifactWebView(
     html: String,
     allowInlineScript: Boolean,
+    onMeasuredHeightDp: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     AndroidView(
@@ -221,7 +255,7 @@ private fun SandboxedArtifactWebView(
         factory = { ctx ->
             WebView(ctx).apply {
                 settings.apply {
-                    javaScriptEnabled = allowInlineScript
+                    javaScriptEnabled = allowInlineScript || onMeasuredHeightDp != null
                     allowFileAccess = false
                     allowContentAccess = false
                     domStorageEnabled = false
@@ -234,12 +268,25 @@ private fun SandboxedArtifactWebView(
                     blockNetworkLoads = true
                     blockNetworkImage = true
                 }
+                if (onMeasuredHeightDp != null) {
+                    addJavascriptInterface(ViviHeightBridge { px -> post { onMeasuredHeightDp(px) } }, "ViviArtifact")
+                }
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(
                         view: WebView?,
                         request: WebResourceRequest?,
                     ): Boolean = true
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        if (onMeasuredHeightDp != null) {
+                            view?.evaluateJavascript(
+                                "(function(){var h=Math.max(document.body?document.body.scrollHeight:0,document.documentElement?document.documentElement.scrollHeight:0);if(window.ViviArtifact&&h>0){window.ViviArtifact.reportHeight(Math.ceil(h));}})();",
+                                null,
+                            )
+                        }
+                    }
                 }
                 loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
             }
@@ -253,7 +300,10 @@ private fun SandboxedArtifactWebView(
 internal fun isPreviewableArtifactLanguage(language: String): Boolean =
     language.lowercase().trim() in setOf("svg", "html", "htm", "mermaid", "latex", "math", "tex")
 
-private fun buildSandboxedArtifactHtml(normLang: String, source: String, isDark: Boolean): String {
+internal fun buildSandboxedArtifactHtmlPublic(normLang: String, source: String, isDark: Boolean): String =
+    buildSandboxedArtifactHtml(normLang, source, isDark)
+
+internal fun buildSandboxedArtifactHtml(normLang: String, source: String, isDark: Boolean): String {
     val bg = if (isDark) "#111322" else "#F7F8FC"
     val fg = if (isDark) "#F1F3FF" else "#16192C"
     val card = if (isDark) "#1B1E35" else "#FFFFFF"

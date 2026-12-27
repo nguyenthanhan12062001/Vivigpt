@@ -45,6 +45,7 @@ import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.rounded.AltRoute
@@ -198,6 +199,7 @@ internal fun ComposerContextPlusButton(
     onOpenSideQuestion: () -> Unit,
     onOpenContextDialog: () -> Unit,
     onVoiceFromMenu: () -> Unit,
+    onOpenRealtimeVoice: () -> Unit = {},
     size: Dp = 48.dp,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -357,6 +359,14 @@ internal fun ComposerContextPlusButton(
                 onClick = {
                     expanded = false
                     onOpenSideQuestion()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.chat_voice_live_menu)) },
+                leadingIcon = { Icon(Icons.Outlined.GraphicEq, contentDescription = null) },
+                onClick = {
+                    expanded = false
+                    onOpenRealtimeVoice()
                 },
             )
             if (showVoiceInMenu) {

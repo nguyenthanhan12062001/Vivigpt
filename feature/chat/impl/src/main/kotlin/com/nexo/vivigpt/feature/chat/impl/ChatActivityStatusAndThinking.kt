@@ -194,8 +194,8 @@ internal fun ChatThinkingAndActivityPill(
     ) {
         Surface(
             shape = RoundedCornerShape(cornerRadius),
-            color = glass.glassSurfaceElevated,
-            border = BorderStroke(0.75.dp, glass.glassBorder),
+            color = scheme.surfaceContainerLow,
+            border = BorderStroke(0.5.dp, glass.glassBorder),
             modifier = Modifier
                 .animateContentSize()
                 .then(if (expanded) Modifier.fillMaxWidth() else Modifier),

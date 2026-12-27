@@ -1,6 +1,7 @@
 package com.example
 
 import com.nexo.vivigpt.core.common.MdBlock
+import com.nexo.vivigpt.core.common.ReactiveFormulaEvaluator
 import com.nexo.vivigpt.core.common.RichNode
 import com.nexo.vivigpt.core.common.RichSegment
 import com.nexo.vivigpt.core.common.UiAction
@@ -155,11 +156,15 @@ class ViviGenUiUnitTest {
     }
 
     @Test
-    fun streamingIncompleteJsonIsHiddenAndMalformedOrUnsupportedSkipped() {
+    fun streamingIncompleteJsonShowsSkeletonAndMalformedOrUnsupportedSkipped() {
         val streaming = "Before block.\n\n```vivigpt-ui\n{\"type\":\"chart\",\"title\":\"Half"
         val liveParsed = parseRichMessage(streaming, live = true)
-        assertEquals(1, liveParsed.segments.size)
+        assertEquals(2, liveParsed.segments.size)
         assertTrue(liveParsed.segments[0] is RichSegment.Markdown)
+        assertTrue(liveParsed.segments[1] is RichSegment.UiSkeleton)
+        val skeleton = liveParsed.segments[1] as RichSegment.UiSkeleton
+        assertEquals("chart", skeleton.typeHint)
+        assertEquals("Half", skeleton.titleHint)
         assertFalse(liveParsed.cleanMarkdown.contains("vivigpt-ui"))
         assertFalse(liveParsed.cleanMarkdown.contains("Half"))
 
@@ -227,5 +232,63 @@ class ViviGenUiUnitTest {
         assertEquals(2, card.children.size)
         assertTrue(card.children[0] is RichNode.Heading)
         assertTrue(card.children[1] is RichNode.RichText)
+    }
+
+    @Test
+    fun parseAllGenUiV2NodesExtendedChartsAndLenientJsonRepair() {
+        val raw = """
+            ```vivigpt-ui
+            {
+              "version": 2,
+              "nodes": [
+                {"type":"quiz","id":"q1","title":"Kotlin Quiz","questions":[{"id":"1","prompt":"Val is?","options":["Immutable","Mutable"],"correctIndex":0,"explanation":"val is read-only"},]},
+                {"type":"flashcard_deck","id":"fd1","title":"Terms","cards":[{"id":"c1","front":"RAII","back":"Resource Acquisition Is Initialization","hint":"C++"}]},
+                {"type":"timeline","title":"History","items":[{"date":"2016","title":"Kotlin 1.0","status":"done"},{"date":"2026","title":"ViviGPT"}]},
+                {"type":"tabs","id":"t1","tabs":[{"label":"Code","children":[{"type":"badge","text":"Clean"}]},{"label":"Notes","children":[{"type":"caption","text":"Fast"}]}]},
+                {"type":"diff_view","title":"Patch","filename":"Main.kt","before":"val a = 1","after":"val a = 2"},
+                {"type":"checklist","id":"cl1","title":"Launch","items":[{"id":"i1","text":"Tests","done":true},{"id":"i2","text":"Build"}]},
+                {"type":"quote_card","quote":"Simplicity is prerequisite for reliability.","author":"Dijkstra","tone":"highlight"},
+                {"type":"bento_grid","title":"Summary","items":[{"title":"Latency","value":"120ms","span":2,"tone":"success"},{"title":"Cache","value":"88%"}]},
+                {"type":"entity_card","name":"Gemini 2.5 Pro","subtitle":"Reasoning","badge":"BYOK","rating":"9.6","tags":["Long Context","Vision"],"specs":[["Context","1M"]]},
+                {"type":"reactive_calc","id":"rc1","title":"Compound","inputs":[{"type":"slider","id":"principal","label":"Principal","min":100,"max":1000,"value":500}],"outputs":[{"label":"Total","formula":"principal * 1.1","format":"currency","unit":"$"}]},
+                {"type":"chart","title":"Scatter","kind":"scatter","scatterPoints":[{"label":"A","x":1.0,"y":2.0},{"label":"B","x":3.0,"y":5.0}]},
+                {"type":"chart","title":"Heatmap","kind":"heatmap","columns":["M","T"],"heatmapRows":[{"label":"W1","values":[0.2,0.9]}]},
+                {"type":"chart","title":"Gauge","kind":"gauge","gaugeValue":78.0,"minY":0.0,"maxY":100.0,"unit":"%"},
+                {"type":"chart","title":"Composed","kind":"composed","series":[{"name":"Rev","points":[{"label":"Jan","value":10},{"label":"Feb","value":20}]},{"name":"Margin","points":[{"label":"Jan","value":4},{"label":"Feb","value":9}]}]}
+              ]
+            }
+            ```
+        """.trimIndent()
+
+        val parsed = parseRichMessage(raw, live = false)
+        val nodes = (parsed.segments.single() as RichSegment.UiBlock).nodes
+        assertEquals(14, nodes.size)
+        assertTrue(nodes[0] is RichNode.Quiz)
+        assertTrue(nodes[1] is RichNode.FlashcardDeck)
+        assertTrue(nodes[2] is RichNode.Timeline)
+        assertTrue(nodes[3] is RichNode.Tabs)
+        assertTrue(nodes[4] is RichNode.DiffView)
+        assertTrue(nodes[5] is RichNode.Checklist)
+        assertTrue(nodes[6] is RichNode.QuoteCard)
+        assertTrue(nodes[7] is RichNode.BentoGrid)
+        assertTrue(nodes[8] is RichNode.EntityCard)
+        assertTrue(nodes[9] is RichNode.ReactiveCalc)
+        assertEquals("scatter", (nodes[10] as RichNode.Chart).kind)
+        assertEquals("heatmap", (nodes[11] as RichNode.Chart).kind)
+        assertEquals("gauge", (nodes[12] as RichNode.Chart).kind)
+        assertEquals("composed", (nodes[13] as RichNode.Chart).kind)
+    }
+
+    @Test
+    fun reactiveFormulaEvaluatorEvaluatesSafeMathAndRejectsUnsafeInputs() {
+        val vars = mapOf("loan" to 1000.0, "rate" to 0.05, "months" to 12.0)
+        assertEquals(50.0, ReactiveFormulaEvaluator.evaluate("loan * rate", vars), 0.0001)
+        assertEquals(12.0, ReactiveFormulaEvaluator.evaluate("clamp(months, 1, 24)", vars), 0.0001)
+        assertEquals(8.0, ReactiveFormulaEvaluator.evaluate("2 ^ 3", vars), 0.0001)
+        assertEquals(3.14, ReactiveFormulaEvaluator.evaluate("round(3.14159, 2)", emptyMap()), 0.0001)
+        assertEquals(4.0, ReactiveFormulaEvaluator.evaluate("sqrt(16)", emptyMap()), 0.0001)
+        assertEquals(10.0, ReactiveFormulaEvaluator.evaluate("ifgt(months, 6, 10, 2)", vars), 0.0001)
+        assertEquals(0.0, ReactiveFormulaEvaluator.evaluate("loan / 0", vars), 0.0001)
+        assertEquals(0.0, ReactiveFormulaEvaluator.evaluate("eval(1+1)", vars), 0.0001)
     }
 }

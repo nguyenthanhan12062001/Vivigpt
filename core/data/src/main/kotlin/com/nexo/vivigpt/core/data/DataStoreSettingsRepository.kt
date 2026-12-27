@@ -55,7 +55,10 @@ class DataStoreSettingsRepository(
             firebaseFreeEnabled = prefs[KEY_FIREBASE_FREE] ?: true,
             geminiByokEnabled = prefs[KEY_GEMINI_BYOK] ?: true,
             geminiByokKey = prefs[KEY_GEMINI_BYOK_KEY].orEmpty(),
-            geminiByokModelId = prefs[KEY_GEMINI_BYOK_MODEL] ?: "gemini-4-hydrogen",
+            geminiByokModelId = prefs[KEY_GEMINI_BYOK_MODEL] ?: "gemini-2.5-flash",
+            geminiDiscoveredModelsJson = prefs[KEY_GEMINI_DISCOVERED_MODELS] ?: "[]",
+            geminiSearchGroundingEnabled = prefs[KEY_GEMINI_SEARCH_GROUNDING] ?: false,
+            showDeveloperMetrics = prefs[KEY_SHOW_DEVELOPER_METRICS] ?: false,
             kiloGatewayEnabled = prefs[KEY_KILO_ENABLED] ?: true,
             customEndpoints = customEndpoints,
             activeProvider = prefs[KEY_ACTIVE_PROVIDER]?.let { runCatching { AiProviderKind.valueOf(it) }.getOrNull() }
@@ -138,6 +141,18 @@ class DataStoreSettingsRepository(
 
     override suspend fun setGeminiByokModelId(modelId: String) {
         context.viviSettingsDataStore.edit { it[KEY_GEMINI_BYOK_MODEL] = modelId }
+    }
+
+    override suspend fun setGeminiDiscoveredModelsJson(json: String) {
+        context.viviSettingsDataStore.edit { it[KEY_GEMINI_DISCOVERED_MODELS] = json }
+    }
+
+    override suspend fun setGeminiSearchGroundingEnabled(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_GEMINI_SEARCH_GROUNDING] = enabled }
+    }
+
+    override suspend fun setShowDeveloperMetrics(enabled: Boolean) {
+        context.viviSettingsDataStore.edit { it[KEY_SHOW_DEVELOPER_METRICS] = enabled }
     }
 
     override suspend fun setKiloGatewayEnabled(enabled: Boolean) {
@@ -348,6 +363,9 @@ class DataStoreSettingsRepository(
         val KEY_GEMINI_BYOK = booleanPreferencesKey("gemini_byok_enabled")
         val KEY_GEMINI_BYOK_KEY = stringPreferencesKey("gemini_byok_key")
         val KEY_GEMINI_BYOK_MODEL = stringPreferencesKey("gemini_byok_model")
+        val KEY_GEMINI_DISCOVERED_MODELS = stringPreferencesKey("gemini_discovered_models_json")
+        val KEY_GEMINI_SEARCH_GROUNDING = booleanPreferencesKey("gemini_search_grounding_enabled")
+        val KEY_SHOW_DEVELOPER_METRICS = booleanPreferencesKey("show_developer_metrics")
         val KEY_KILO_ENABLED = booleanPreferencesKey("kilo_enabled")
         val KEY_CUSTOM_ENDPOINTS = stringPreferencesKey("custom_endpoints")
         val KEY_ACTIVE_PROVIDER = stringPreferencesKey("active_provider")

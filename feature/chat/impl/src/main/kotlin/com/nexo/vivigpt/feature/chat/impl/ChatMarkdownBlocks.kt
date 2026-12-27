@@ -21,8 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.BookmarkAdd
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.OpenInFull
@@ -101,6 +103,7 @@ internal fun HighlightedCodeCard(
     code: String,
     textColor: Color,
     onCopy: (String) -> Unit,
+    onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
 ) {
     val isDark = LocalViviGlass.current.isDark
     val lines = remember(code) { code.lines() }
@@ -139,18 +142,30 @@ internal fun HighlightedCodeCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFA7B0D6),
                 )
-                IconButton(
-                    onClick = {
-                        onCopy(code)
-                        justCopied = true
-                    },
-                ) {
-                    Icon(
-                        imageVector = if (justCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
-                        contentDescription = stringResource(if (justCopied) R.string.chat_copied else R.string.msg_copy),
-                        tint = if (justCopied) Color(0xFF80CBC4) else Color(0xFFA7B0D6),
-                        modifier = Modifier.size(16.dp),
-                    )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onOpenCanvas != null) {
+                        IconButton(onClick = { onOpenCanvas(language.ifBlank { "text" }, code) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.EditNote,
+                                contentDescription = stringResource(R.string.rich_open_canvas),
+                                tint = Color(0xFFA7B0D6),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            onCopy(code)
+                            justCopied = true
+                        },
+                    ) {
+                        Icon(
+                            imageVector = if (justCopied) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                            contentDescription = stringResource(if (justCopied) R.string.chat_copied else R.string.msg_copy),
+                            tint = if (justCopied) Color(0xFF80CBC4) else Color(0xFFA7B0D6),
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
                 }
             }
             Row(
@@ -213,6 +228,7 @@ internal fun ComparisonTableCard(
     onOpenUrl: (String) -> Unit = {},
     onOpenCitation: (WebCitation) -> Unit = {},
     onCopyTsv: (String) -> Unit = {},
+    onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
 ) {
     val hScroll = rememberScrollState()
     val borderTint = textColor.copy(alpha = 0.12f)
@@ -243,8 +259,8 @@ internal fun ComparisonTableCard(
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        color = Color.Transparent,
-        border = BorderStroke(1.dp, borderTint),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f),
+        border = BorderStroke(0.5.dp, borderTint),
     ) {
         Column {
             Row(
@@ -268,6 +284,25 @@ internal fun ComparisonTableCard(
                     color = textColor,
                     modifier = Modifier.weight(1f),
                 )
+                if (onPinBlock != null) {
+                    IconButton(
+                        onClick = {
+                            val md = buildString {
+                                appendLine("| " + headers.joinToString(" | ") + " |")
+                                appendLine("| " + headers.joinToString(" | ") { "---" } + " |")
+                                rows.forEach { r -> appendLine("| " + headers.indices.joinToString(" | ") { idx -> r.getOrElse(idx) { "" } } + " |") }
+                            }
+                            onPinBlock(titleOverride ?: "Table", md.trim())
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.BookmarkAdd,
+                            contentDescription = stringResource(R.string.rich_pin_block),
+                            tint = ViviViolet,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 IconButton(
                     onClick = {
                         onCopyTsv(toTsv())

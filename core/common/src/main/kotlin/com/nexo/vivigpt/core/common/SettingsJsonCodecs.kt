@@ -4,6 +4,7 @@ import com.nexo.vivigpt.core.model.CatalogModelInfo
 import com.nexo.vivigpt.core.model.ChatAgentProfile
 import com.nexo.vivigpt.core.model.DefaultModelCatalog
 import com.nexo.vivigpt.core.model.FallbackPolicy
+import com.nexo.vivigpt.core.model.GeminiDiscoveredModel
 import com.nexo.vivigpt.core.model.ModelVisibilityPrefs
 import com.nexo.vivigpt.core.model.ReminderRecord
 import kotlinx.serialization.json.Json
@@ -51,4 +52,10 @@ object SettingsJsonCodecs {
 
     fun encodeReminders(reminders: List<ReminderRecord>): String =
         json.encodeToString(reminders)
+
+    fun decodeGeminiDiscoveredModels(raw: String): List<GeminiDiscoveredModel> =
+        runCatching { json.decodeFromString<List<GeminiDiscoveredModel>>(raw) }.getOrDefault(emptyList())
+
+    fun encodeGeminiDiscoveredModels(models: List<GeminiDiscoveredModel>): String =
+        json.encodeToString(models)
 }

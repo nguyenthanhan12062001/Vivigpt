@@ -28,12 +28,12 @@ private val ViviDarkScheme = darkColorScheme(
     onBackground = DarkTextPrimary,
     surface = DarkSurface,
     onSurface = DarkTextPrimary,
-    surfaceContainerLow = Color(0xFF11142B),
+    surfaceContainerLow = Color(0xFF14172A),
     surfaceContainer = DarkSurfaceContainer,
     surfaceContainerHigh = DarkSurfaceContainerHigh,
-    surfaceContainerHighest = Color(0xFF252A56),
+    surfaceContainerHighest = Color(0xFF23284A),
     onSurfaceVariant = DarkTextSecondary,
-    outlineVariant = Color(0xFF2F3666),
+    outlineVariant = Color(0xFF2B3159),
     error = ViviError,
     onError = Color.White,
 )
@@ -41,9 +41,9 @@ private val ViviDarkScheme = darkColorScheme(
 private val ViviAmoledScheme = ViviDarkScheme.copy(
     background = Color.Black,
     surface = Color.Black,
-    surfaceContainerLow = Color(0xFF090A12),
-    surfaceContainer = Color(0xFF0E101E),
-    surfaceContainerHigh = Color(0xFF15182B),
+    surfaceContainerLow = Color(0xFF0B0D18),
+    surfaceContainer = Color(0xFF101322),
+    surfaceContainerHigh = Color(0xFF161A2E),
 )
 
 private val ViviLightScheme = lightColorScheme(
@@ -61,7 +61,7 @@ private val ViviLightScheme = lightColorScheme(
     onBackground = LightTextPrimary,
     surface = LightSurface,
     onSurface = LightTextPrimary,
-    surfaceContainerLow = Color(0xFFF2F4FC),
+    surfaceContainerLow = Color(0xFFF3F5FB),
     surfaceContainer = LightSurfaceContainer,
     surfaceContainerHigh = LightSurfaceContainerHigh,
     surfaceContainerHighest = Color(0xFFD9DDF0),
@@ -99,22 +99,22 @@ fun ViviTheme(
         themeMode == ThemeMode.AMOLED -> DarkGlassTokens.copy(
             canvasBackground = Color.Black,
             glassEnabled = glassEnabled,
-            glassSurface = if (glassEnabled) Color(0xB80E101E) else Color(0xFF121424),
-            glassSurfaceElevated = if (glassEnabled) Color(0xE014172B) else Color(0xFF171A30),
-            assistantCardContainer = if (glassEnabled) Color(0xEB0E101E) else Color(0xFF101322),
+            glassSurface = if (glassEnabled) Color(0xCC0D0F1C) else Color(0xFF121424),
+            glassSurfaceElevated = if (glassEnabled) Color(0xEB131628) else Color(0xFF171A30),
+            assistantCardContainer = Color.Transparent,
             tableHeaderContainer = Color(0xFF1B1F3B),
         )
         isDark -> DarkGlassTokens.copy(
             glassEnabled = glassEnabled,
             glassSurface = if (glassEnabled) DarkGlassTokens.glassSurface else DarkSurfaceContainer,
             glassSurfaceElevated = if (glassEnabled) DarkGlassTokens.glassSurfaceElevated else DarkSurfaceContainerHigh,
-            assistantCardContainer = if (glassEnabled) DarkGlassTokens.assistantCardContainer else DarkSurfaceContainer,
+            assistantCardContainer = Color.Transparent,
         )
         else -> LightGlassTokens.copy(
             glassEnabled = glassEnabled,
             glassSurface = if (glassEnabled) LightGlassTokens.glassSurface else LightSurface,
             glassSurfaceElevated = if (glassEnabled) LightGlassTokens.glassSurfaceElevated else LightSurfaceContainer,
-            assistantCardContainer = if (glassEnabled) LightGlassTokens.assistantCardContainer else LightSurface,
+            assistantCardContainer = Color.Transparent,
         )
     }
 

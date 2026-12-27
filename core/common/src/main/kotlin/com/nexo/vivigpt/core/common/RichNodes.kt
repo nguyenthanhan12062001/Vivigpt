@@ -30,6 +30,10 @@ sealed interface RichNode {
         val minY: Double? = null,
         val maxY: Double? = null,
         val stacked: Boolean = false,
+        val points2d: List<ScatterPoint> = emptyList(),
+        val heatmapRows: List<HeatmapRow> = emptyList(),
+        val gaugeTarget: Double? = null,
+        val lineSeriesIndex: Int? = null,
     ) : RichNode
 
     data class Steps(
@@ -292,6 +296,75 @@ sealed interface RichNode {
         val language: String = "",
         val snippet: String = "",
     ) : RichNode
+
+    // --- GenUI v2 Learning, Interactive, Calculation & Editorial Components ---
+    data class Quiz(
+        val id: String,
+        val title: String,
+        val questions: List<QuizQuestion>,
+    ) : RichNode
+
+    data class FlashcardDeck(
+        val id: String,
+        val title: String,
+        val cards: List<FlashcardItem>,
+    ) : RichNode
+
+    data class Timeline(
+        val title: String,
+        val orientation: String = "vertical",
+        val items: List<TimelineItem>,
+    ) : RichNode
+
+    data class Tabs(
+        val id: String,
+        val tabs: List<TabSection>,
+    ) : RichNode
+
+    data class DiffView(
+        val title: String = "",
+        val filename: String = "",
+        val before: String,
+        val after: String,
+    ) : RichNode
+
+    data class Checklist(
+        val id: String,
+        val title: String,
+        val items: List<ChecklistItem>,
+    ) : RichNode
+
+    data class QuoteCard(
+        val quote: String,
+        val author: String = "",
+        val source: String = "",
+        val tone: String = "neutral",
+    ) : RichNode
+
+    data class BentoGrid(
+        val title: String = "",
+        val items: List<BentoItem>,
+    ) : RichNode
+
+    data class EntityCard(
+        val name: String,
+        val subtitle: String = "",
+        val badge: String = "",
+        val rating: String = "",
+        val imageUrl: String = "",
+        val tags: List<String> = emptyList(),
+        val specs: List<Pair<String, String>> = emptyList(),
+        val actions: List<Button> = emptyList(),
+    ) : RichNode
+
+    data class ReactiveCalc(
+        val id: String,
+        val title: String,
+        val description: String = "",
+        val inputs: List<RichNode>,
+        val outputs: List<ReactiveOutput>,
+        val chartKind: String = "bar",
+    ) : RichNode
 }
 
 /**
@@ -316,14 +389,71 @@ sealed interface UiAction {
     ) : UiAction
 }
 
-data class MetricItem(val label: String, val value: String, val delta: String = "")
+data class MetricItem(
+    val label: String,
+    val value: String,
+    val delta: String = "",
+    val sparkline: List<Double> = emptyList(),
+)
 data class ChartPoint(val label: String, val value: Double)
 data class ChartSeries(val name: String, val points: List<ChartPoint>, val colorHex: String = "")
+data class ScatterPoint(val label: String, val x: Double, val y: Double, val size: Double = 1.0, val series: String = "")
+data class HeatmapRow(val label: String, val values: List<Double>)
 data class PieSlice(val label: String, val value: Double, val colorHex: String = "")
 data class StepEntry(val title: String, val detail: String = "", val done: Boolean = false)
 data class ChoiceOption(val label: String, val prompt: String)
 data class GalleryImageItem(val url: String, val alt: String = "", val caption: String = "")
 data class SelectionOption(val label: String, val value: String, val description: String = "")
+
+data class QuizQuestion(
+    val id: String,
+    val prompt: String,
+    val options: List<String>,
+    val correctIndex: Int,
+    val explanation: String = "",
+)
+
+data class FlashcardItem(
+    val id: String,
+    val front: String,
+    val back: String,
+    val hint: String = "",
+)
+
+data class TimelineItem(
+    val date: String,
+    val title: String,
+    val subtitle: String = "",
+    val detail: String = "",
+    val status: String = "upcoming",
+)
+
+data class TabSection(
+    val label: String,
+    val children: List<RichNode>,
+)
+
+data class ChecklistItem(
+    val id: String,
+    val text: String,
+    val done: Boolean = false,
+    val note: String = "",
+)
+
+data class BentoItem(
+    val colSpan: Int = 1,
+    val rowSpan: Int = 1,
+    val node: RichNode,
+)
+
+data class ReactiveOutput(
+    val id: String,
+    val label: String,
+    val formula: String,
+    val unit: String = "",
+    val format: String = "number",
+    val max: Double? = null,
+)
 
 private const val MAX_TOP_LEVEL_NODES = 16
 private const val MAX_CHILDREN_PER_NODE = 16
@@ -341,7 +471,9 @@ fun sanitizeHttpUrl(raw: String): String? {
 }
 
 internal fun decodeUiBlockNodes(jsonText: String): List<RichNode> {
-    val parsed = runCatching { MiniJsonReader(jsonText).parseValue() }.getOrNull() ?: return emptyList()
+    val parsed = runCatching { MiniJsonReader(jsonText).parseValue() }.getOrNull()
+        ?: runCatching { MiniJsonReader(repairLenientJson(jsonText)).parseValue() }.getOrNull()
+        ?: return emptyList()
     val rawNodes = when (parsed) {
         is Map<*, *> -> {
             val items = parsed["items"] as? List<*>
@@ -368,13 +500,25 @@ internal fun decodeUiBlockNodes(jsonText: String): List<RichNode> {
 internal fun summarizeRichNode(node: RichNode): String = when (node) {
     is RichNode.Callout -> listOf(node.title, node.body).filter { it.isNotBlank() }.joinToString(": ")
     is RichNode.Metrics -> node.items.joinToString(" | ") { "${it.label}: ${it.value}" }
-    is RichNode.Chart -> node.title
-    is RichNode.PieChart -> node.title
+    is RichNode.Chart -> {
+        val summaryPts = node.series.firstOrNull()?.points?.take(4)
+            ?.joinToString(", ") { "${it.label}: ${it.value}${node.unit}" }
+            ?: node.points2d.take(4).joinToString(", ") { "${it.label}(${it.x},${it.y})" }
+        listOf(node.title, summaryPts).filter { it.isNotBlank() }.joinToString(": ")
+    }
+    is RichNode.PieChart -> {
+        val sliceText = node.slices.take(4).joinToString(", ") { "${it.label}: ${it.value}${node.unit}" }
+        listOf(node.title, sliceText).filter { it.isNotBlank() }.joinToString(": ")
+    }
     is RichNode.Progress -> "${node.label}: ${node.value}"
     is RichNode.Steps -> node.items.joinToString("\n") { "- ${it.title}" }
     is RichNode.Details -> listOf(node.title, node.body).filter { it.isNotBlank() }.joinToString("\n")
     is RichNode.Choices -> node.title
-    is RichNode.Table -> node.title
+    is RichNode.Table -> {
+        val headerLine = node.columns.joinToString(" | ")
+        val rowLines = node.rows.take(4).joinToString("\n") { it.joinToString(" | ") }
+        listOf(node.title, headerLine, rowLines).filter { it.isNotBlank() }.joinToString("\n")
+    }
     is RichNode.Heading -> node.text
     is RichNode.RichText -> node.text
     is RichNode.Badge -> node.text
@@ -405,6 +549,16 @@ internal fun summarizeRichNode(node: RichNode): String = when (node) {
     is RichNode.Citation -> listOf(node.title, node.url).filter { it.isNotBlank() }.joinToString(" - ")
     is RichNode.EntityLink -> node.label
     is RichNode.FileReference -> node.path.ifBlank { node.name }
+    is RichNode.Quiz -> listOf(node.title, "${node.questions.size} questions").filter { it.isNotBlank() }.joinToString(": ")
+    is RichNode.FlashcardDeck -> listOf(node.title, "${node.cards.size} cards").filter { it.isNotBlank() }.joinToString(": ")
+    is RichNode.Timeline -> node.items.joinToString("\n") { "${it.date}: ${it.title}" }
+    is RichNode.Tabs -> node.tabs.joinToString(" | ") { it.label }
+    is RichNode.DiffView -> listOf(node.title.ifBlank { node.filename }, "diff").filter { it.isNotBlank() }.joinToString(" ")
+    is RichNode.Checklist -> node.items.joinToString("\n") { "[${if (it.done) "x" else " "}] ${it.text}" }
+    is RichNode.QuoteCard -> "\"${node.quote}\" — ${node.author.ifBlank { node.source }}".trimEnd(' ', '—')
+    is RichNode.BentoGrid -> node.items.joinToString("\n") { summarizeRichNode(it.node) }
+    is RichNode.EntityCard -> listOf(node.name, node.subtitle, node.rating).filter { it.isNotBlank() }.joinToString(" · ")
+    is RichNode.ReactiveCalc -> listOf(node.title, node.description).filter { it.isNotBlank() }.joinToString(": ")
     RichNode.Divider -> ""
 }
 
@@ -452,16 +606,25 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
                 val label = item.str("label")
                 val value = item.str("value")
                 if (label.isBlank() || value.isBlank()) null
-                else MetricItem(label = label, value = value, delta = item.str("delta"))
+                else {
+                    val spark = (item["sparkline"] as? List<*>).orEmpty().mapNotNull { parseFlexibleNumber(it) }.take(24)
+                    MetricItem(label = label, value = value, delta = item.str("delta"), sparkline = spark)
+                }
             }.take(8)
             if (list.isEmpty()) null else RichNode.Metrics(title = map.str("title"), items = list)
         }
         "chart", "graph" -> decodeChartNode(map)
         "bar_chart" -> decodeChartNode(map, defaultKind = "bar")
+        "horizontal_bar", "horizontal_bar_chart" -> decodeChartNode(map, defaultKind = "horizontal_bar")
         "line_chart" -> decodeChartNode(map, defaultKind = "line")
         "area_chart" -> decodeChartNode(map, defaultKind = "area")
         "stacked_bar", "stacked_bar_chart" -> decodeChartNode(map, defaultKind = "stacked_bar")
-        "steps", "checklist" -> {
+        "radar", "radar_chart", "spider_chart" -> decodeChartNode(map, defaultKind = "radar")
+        "scatter", "scatter_chart", "bubble" -> decodeChartNode(map, defaultKind = "scatter")
+        "heatmap", "heatmap_chart" -> decodeChartNode(map, defaultKind = "heatmap")
+        "composed", "composed_chart" -> decodeChartNode(map, defaultKind = "composed")
+        "gauge", "radial" -> decodeChartNode(map, defaultKind = "gauge")
+        "steps" -> {
             val list = (map["items"] as? List<*>).orEmpty().mapNotNull { raw ->
                 when (raw) {
                     is String -> raw.takeIf { it.isNotBlank() }?.let { StepEntry(title = it) }
@@ -478,6 +641,27 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
                 }
             }.take(12)
             if (list.isEmpty()) null else RichNode.Steps(title = map.str("title"), items = list)
+        }
+        "checklist", "todo_list" -> {
+            val list = (map["items"] as? List<*>).orEmpty().mapNotNullIndexed { idx, raw ->
+                when (raw) {
+                    is String -> raw.takeIf { it.isNotBlank() }?.let {
+                        ChecklistItem(id = "${fallbackId}_$idx", text = it)
+                    }
+                    is Map<*, *> -> {
+                        val text = raw.str("text").ifBlank { raw.str("title") }.ifBlank { raw.str("label") }
+                        if (text.isBlank()) null
+                        else ChecklistItem(
+                            id = raw.str("id").ifBlank { "${fallbackId}_$idx" },
+                            text = text,
+                            done = raw.bool("done", raw.bool("checked", false)),
+                            note = raw.str("note").ifBlank { raw.str("detail") },
+                        )
+                    }
+                    else -> null
+                }
+            }.take(24)
+            if (list.isEmpty()) null else RichNode.Checklist(id = fallbackId, title = map.str("title"), items = list)
         }
         "details", "accordion" -> {
             val title = map.str("title")
@@ -873,6 +1057,204 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
             )
         }
 
+        // --- GenUI v2 Components ---
+        "quiz", "mcq" -> {
+            val qs = (map["questions"] as? List<*> ?: map["items"] as? List<*>).orEmpty().mapNotNullIndexed { idx, raw ->
+                val q = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                val prompt = q.str("prompt").ifBlank { q.str("question") }.ifBlank { q.str("text") }
+                val opts = (q["options"] as? List<*>).orEmpty().mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.take(6)
+                if (prompt.isBlank() || opts.size < 2) null
+                else QuizQuestion(
+                    id = q.str("id").ifBlank { "${fallbackId}_q$idx" },
+                    prompt = prompt,
+                    options = opts,
+                    correctIndex = q.int("correctIndex", q.int("correct_index", 0)).coerceIn(0, opts.lastIndex),
+                    explanation = q.str("explanation").ifBlank { q.str("reason") },
+                )
+            }.take(12)
+            if (qs.isEmpty()) null else RichNode.Quiz(id = fallbackId, title = map.str("title"), questions = qs)
+        }
+        "flashcard_deck", "flashcards" -> {
+            val cards = (map["cards"] as? List<*> ?: map["items"] as? List<*>).orEmpty().mapNotNullIndexed { idx, raw ->
+                val c = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                val front = c.str("front").ifBlank { c.str("term") }.ifBlank { c.str("question") }
+                val back = c.str("back").ifBlank { c.str("definition") }.ifBlank { c.str("answer") }
+                if (front.isBlank() || back.isBlank()) null
+                else FlashcardItem(
+                    id = c.str("id").ifBlank { "${fallbackId}_c$idx" },
+                    front = front,
+                    back = back,
+                    hint = c.str("hint"),
+                )
+            }.take(24)
+            if (cards.isEmpty()) null else RichNode.FlashcardDeck(id = fallbackId, title = map.str("title"), cards = cards)
+        }
+        "timeline", "gantt" -> {
+            val items = (map["items"] as? List<*> ?: map["events"] as? List<*>).orEmpty().mapNotNull { raw ->
+                val item = raw as? Map<*, *> ?: return@mapNotNull null
+                val title = item.str("title").ifBlank { item.str("label") }
+                if (title.isBlank()) null
+                else TimelineItem(
+                    date = item.str("date").ifBlank { item.str("time") }.ifBlank { item.str("day") },
+                    title = title,
+                    subtitle = item.str("subtitle"),
+                    detail = item.str("detail").ifBlank { item.str("body") },
+                    status = item.str("status").ifBlank { "upcoming" }.lowercase(),
+                )
+            }.take(20)
+            if (items.isEmpty()) null else RichNode.Timeline(
+                title = map.str("title"),
+                orientation = map.str("orientation").ifBlank { "vertical" }.lowercase(),
+                items = items,
+            )
+        }
+        "tabs", "segmented_panel" -> {
+            val rawTabs = (map["tabs"] as? List<*> ?: map["items"] as? List<*>).orEmpty()
+            val sections = rawTabs.mapNotNullIndexed { idx, raw ->
+                val t = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                val label = t.str("label").ifBlank { t.str("title") }
+                val rawKids = (t["children"] as? List<*>) ?: (t["nodes"] as? List<*>)
+                val kids = if (rawKids != null) {
+                    rawKids.mapNotNullIndexed { ci, child ->
+                        (child as? Map<*, *>)?.let { mapToRichNode(it, depth + 1, "${fallbackId}_t${idx}_$ci") }
+                    }.take(MAX_CHILDREN_PER_NODE)
+                } else {
+                    val body = t.str("body").ifBlank { t.str("text") }.ifBlank { t.str("content") }
+                    if (body.isNotBlank()) listOf(RichNode.RichText(body)) else emptyList()
+                }
+                if (label.isBlank() || kids.isEmpty()) null else TabSection(label = label, children = kids)
+            }.take(8)
+            if (sections.isEmpty()) null else RichNode.Tabs(id = fallbackId, tabs = sections)
+        }
+        "diff_view", "diff" -> {
+            val before = map.str("before").ifBlank { map.str("old") }
+            val after = map.str("after").ifBlank { map.str("new") }
+            if (before.isBlank() && after.isBlank()) null
+            else RichNode.DiffView(
+                title = map.str("title"),
+                filename = map.str("filename").ifBlank { map.str("file") },
+                before = before,
+                after = after,
+            )
+        }
+        "quote_card", "callout_source" -> {
+            val quote = map.str("quote").ifBlank { map.str("text") }.ifBlank { map.str("body") }
+            if (quote.isBlank()) null
+            else RichNode.QuoteCard(
+                quote = quote,
+                author = map.str("author"),
+                source = map.str("source"),
+                tone = map.str("tone").ifBlank { "neutral" },
+            )
+        }
+        "bento_grid", "bento" -> {
+            val rawItems = (map["items"] as? List<*> ?: map["children"] as? List<*>).orEmpty()
+            val items = rawItems.mapNotNullIndexed { idx, raw ->
+                val obj = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                val innerMap = (obj["node"] as? Map<*, *>) ?: obj
+                val node = mapToRichNode(innerMap, depth + 1, "${fallbackId}_b$idx") ?: run {
+                    val title = obj.str("title").ifBlank { obj.str("label") }
+                    val value = obj.str("value").ifBlank { obj.str("subtitle") }.ifBlank { obj.str("body") }
+                    if (title.isBlank() && value.isBlank()) null
+                    else RichNode.Card(
+                        title = title,
+                        subtitle = value,
+                        tone = obj.str("tone").ifBlank { "neutral" },
+                        children = emptyList(),
+                    )
+                } ?: return@mapNotNullIndexed null
+                BentoItem(
+                    colSpan = obj.int("colSpan", obj.int("col_span", obj.int("span", 1))).coerceIn(1, 2),
+                    rowSpan = obj.int("rowSpan", obj.int("row_span", 1)).coerceIn(1, 2),
+                    node = node,
+                )
+            }.take(12)
+            if (items.isEmpty()) null else RichNode.BentoGrid(title = map.str("title"), items = items)
+        }
+        "entity_card", "place_card", "product_card" -> {
+            val name = map.str("name").ifBlank { map.str("title") }
+            if (name.isBlank()) null
+            else {
+                val img = sanitizeHttpUrl(map.str("imageUrl").ifBlank { map.str("image_url") }.ifBlank { map.str("image") }).orEmpty()
+                val tags = (map["tags"] as? List<*>).orEmpty().mapNotNull { it?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }.take(6)
+                val specs = when (val rawSpecs = map["specs"]) {
+                    is Map<*, *> -> rawSpecs.entries.mapNotNull { (k, v) ->
+                        val ks = k?.toString()?.trim().orEmpty()
+                        val vs = v?.toString()?.trim().orEmpty()
+                        if (ks.isBlank() || vs.isBlank()) null else ks to vs
+                    }.take(8)
+                    is List<*> -> rawSpecs.mapNotNull { entry ->
+                        when (entry) {
+                            is Map<*, *> -> {
+                                val k = entry.str("label").ifBlank { entry.str("key") }
+                                val v = entry.str("value")
+                                if (k.isBlank() || v.isBlank()) null else k to v
+                            }
+                            is List<*> -> {
+                                val k = entry.getOrNull(0)?.toString()?.trim().orEmpty()
+                                val v = entry.getOrNull(1)?.toString()?.trim().orEmpty()
+                                if (k.isBlank() || v.isBlank()) null else k to v
+                            }
+                            else -> null
+                        }
+                    }.take(8)
+                    else -> emptyList()
+                }
+                val actions = (map["actions"] as? List<*>).orEmpty().mapNotNullIndexed { idx, raw ->
+                    val am = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                    val lbl = am.str("label").ifBlank { am.str("title") }
+                    if (lbl.isBlank()) null
+                    else {
+                        val act = decodeUiAction(am["action"] ?: am, "${fallbackId}_a$idx")
+                            ?: am.str("prompt").takeIf { it.isNotBlank() }?.let { UiAction.SendPrompt(it, lbl) }
+                            ?: sanitizeHttpUrl(am.str("url"))?.let { UiAction.OpenUrl(it) }
+                        RichNode.Button(id = "${fallbackId}_a$idx", label = lbl, variant = "tonal", action = act)
+                    }
+                }.take(3)
+                RichNode.EntityCard(
+                    name = name,
+                    subtitle = map.str("subtitle").ifBlank { map.str("description") },
+                    badge = map.str("badge"),
+                    rating = map.str("rating"),
+                    imageUrl = img,
+                    tags = tags,
+                    specs = specs,
+                    actions = actions,
+                )
+            }
+        }
+        "reactive_calc", "calculator" -> {
+            val rawInputs = (map["inputs"] as? List<*> ?: map["controls"] as? List<*>).orEmpty()
+            val inputs = rawInputs.mapNotNullIndexed { idx, raw ->
+                val im = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                mapToRichNode(im, depth + 1, "${fallbackId}_in$idx")
+            }.take(8)
+            val rawOutputs = (map["outputs"] as? List<*> ?: map["metrics"] as? List<*>).orEmpty()
+            val outputs = rawOutputs.mapNotNullIndexed { idx, raw ->
+                val om = raw as? Map<*, *> ?: return@mapNotNullIndexed null
+                val lbl = om.str("label").ifBlank { om.str("title") }
+                val formula = om.str("formula").ifBlank { om.str("expression") }
+                if (lbl.isBlank() || formula.isBlank()) null
+                else ReactiveOutput(
+                    id = om.str("id").ifBlank { "${fallbackId}_out$idx" },
+                    label = lbl,
+                    formula = formula,
+                    unit = om.str("unit"),
+                    format = om.str("format").ifBlank { "number" }.lowercase(),
+                    max = parseFlexibleNumber(om["max"]),
+                )
+            }.take(8)
+            if (inputs.isEmpty() || outputs.isEmpty()) null
+            else RichNode.ReactiveCalc(
+                id = fallbackId,
+                title = map.str("title"),
+                description = map.str("description").ifBlank { map.str("subtitle") },
+                inputs = inputs,
+                outputs = outputs,
+                chartKind = map.str("chartKind").ifBlank { map.str("chart_kind") }.ifBlank { "bar" }.lowercase(),
+            )
+        }
+
         // Unsupported component types are safely ignored.
         else -> null
     }
@@ -880,15 +1262,58 @@ private fun mapToRichNode(rawMap: Map<*, *>, depth: Int, autoKeyPrefix: String):
 
 private fun decodeChartNode(map: Map<*, *>, defaultKind: String = "bar"): RichNode.Chart? {
     val title = map.str("title")
-    val rawKind = map.str("kind").ifBlank { defaultKind }.lowercase()
+    val rawKind = map.str("kind").ifBlank { defaultKind }.lowercase().replace('-', '_')
     val kind = when (rawKind) {
         "line" -> "line"
         "area" -> "area"
         "stacked_bar", "stacked" -> "stacked_bar"
+        "horizontal_bar", "hbar" -> "horizontal_bar"
+        "radar", "spider" -> "radar"
+        "scatter", "bubble" -> "scatter"
+        "heatmap" -> "heatmap"
+        "composed" -> "composed"
+        "gauge", "radial" -> "gauge"
         else -> "bar"
     }
     val unit = map.str("unit")
     val caption = map.str("caption")
+
+    // Scatter / bubble 2D points
+    val points2d = (
+        map["points2d"] as? List<*>
+            ?: map["scatterPoints"] as? List<*>
+            ?: map["scatter_points"] as? List<*>
+            ?: if (kind == "scatter") map["points"] as? List<*> else null
+        )
+        .orEmpty()
+        .mapNotNull { raw ->
+            val p = raw as? Map<*, *> ?: return@mapNotNull null
+            val x = parseFlexibleNumber(p["x"]) ?: return@mapNotNull null
+            val y = parseFlexibleNumber(p["y"] ?: p["value"]) ?: return@mapNotNull null
+            val lbl = p.str("label").ifBlank { "(${x.toInt()}, ${y.toInt()})" }
+            ScatterPoint(
+                label = lbl,
+                x = x,
+                y = y,
+                size = parseFlexibleNumber(p["size"] ?: p["r"])?.coerceAtLeast(0.5) ?: 1.0,
+                series = p.str("series"),
+            )
+        }.take(48)
+
+    // Heatmap matrix rows
+    val heatmapRows = (
+        map["rows"] as? List<*>
+            ?: map["heatmapRows"] as? List<*>
+            ?: map["heatmap_rows"] as? List<*>
+            ?: map["matrix"] as? List<*>
+        )
+        .orEmpty()
+        .mapNotNull { raw ->
+            val r = raw as? Map<*, *> ?: return@mapNotNull null
+            val lbl = r.str("label").ifBlank { r.str("name") }
+            val vals = (r["values"] as? List<*>).orEmpty().mapNotNull { parseFlexibleNumber(it) }.take(24)
+            if (lbl.isBlank() || vals.isEmpty()) null else HeatmapRow(label = lbl, values = vals)
+        }.take(12)
 
     val explicitSeries = (map["series"] as? List<*>).orEmpty().mapNotNull { raw ->
         val obj = raw as? Map<*, *> ?: return@mapNotNull null
@@ -929,15 +1354,29 @@ private fun decodeChartNode(map: Map<*, *>, defaultKind: String = "bar"): RichNo
         chartJsSeries.isNotEmpty() -> chartJsSeries
         else -> {
             val points = decodeChartPoints(map["points"] ?: map["data"])
-            if (points.size < 2) return null
-            listOf(ChartSeries(name = title.ifBlank { "Series" }, points = points))
+            when {
+                points.size >= 2 -> listOf(ChartSeries(name = title.ifBlank { "Series" }, points = points))
+                kind == "gauge" -> {
+                    val v = parseFlexibleNumber(map["value"] ?: map["gaugeValue"] ?: map["gauge_value"])
+                        ?: points.firstOrNull()?.value
+                    if (v != null) {
+                        val maxG = parseFlexibleNumber(map["maxY"] ?: map["max"] ?: map["target"]) ?: 100.0
+                        listOf(ChartSeries(name = title.ifBlank { "Score" }, points = listOf(ChartPoint(title.ifBlank { "Value" }, v), ChartPoint("Max", maxG))))
+                    } else emptyList()
+                }
+                else -> emptyList()
+            }
         }
     }
 
+    if (series.isEmpty() && points2d.isEmpty() && heatmapRows.isEmpty()) return null
+
     val minY = parseFlexibleNumber(map["minY"] ?: map["min_y"])
-    val maxY = parseFlexibleNumber(map["maxY"] ?: map["max_y"])
+    val maxY = parseFlexibleNumber(map["maxY"] ?: map["max_y"] ?: map["max"])
     val stacked = map.bool("stacked", kind == "stacked_bar")
     val showLegend = map.bool("showLegend", map.bool("show_legend", series.size > 1))
+    val gaugeTarget = parseFlexibleNumber(map["target"] ?: map["gaugeTarget"])
+    val lineSeriesIndex = (map["lineSeriesIndex"] as? Number)?.toInt()
 
     return RichNode.Chart(
         title = title,
@@ -949,6 +1388,10 @@ private fun decodeChartNode(map: Map<*, *>, defaultKind: String = "bar"): RichNo
         minY = minY?.takeIf { it.isFinite() },
         maxY = maxY?.takeIf { it.isFinite() },
         stacked = stacked,
+        points2d = points2d,
+        heatmapRows = heatmapRows,
+        gaugeTarget = gaugeTarget?.takeIf { it.isFinite() },
+        lineSeriesIndex = lineSeriesIndex,
     )
 }
 

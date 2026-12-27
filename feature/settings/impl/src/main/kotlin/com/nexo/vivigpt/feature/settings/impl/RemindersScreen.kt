@@ -93,6 +93,7 @@ fun RemindersScreen(
     }
 
     var textDraft by remember { mutableStateOf("") }
+    var aiPromptDraft by remember { mutableStateOf("") }
     var minutesDraft by remember { mutableStateOf("30") }
     var repeat by remember { mutableStateOf(ReminderRepeat.NONE) }
     var clockNotice by remember { mutableStateOf<String?>(null) }
@@ -189,6 +190,15 @@ fun RemindersScreen(
                                 shape = RoundedCornerShape(16.dp),
                                 maxLines = 2,
                             )
+                            OutlinedTextField(
+                                value = aiPromptDraft,
+                                onValueChange = { aiPromptDraft = it },
+                                modifier = Modifier.fillMaxWidth().testTag("reminder_ai_prompt_input"),
+                                label = { Text(stringResource(R.string.reminders_ai_digest)) },
+                                placeholder = { Text(stringResource(R.string.reminders_ai_prompt_hint)) },
+                                shape = RoundedCornerShape(16.dp),
+                                maxLines = 3,
+                            )
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -233,11 +243,13 @@ fun RemindersScreen(
                                             repeat = repeat,
                                             enabled = true,
                                             createdAtMs = System.currentTimeMillis(),
+                                            aiPrompt = aiPromptDraft.trim(),
                                         )
                                         val updated = reminders + record
                                         viewModel.onEvent(SettingsUiEvent.SaveReminders(updated))
                                         ViviReminderScheduler.schedule(context.applicationContext, record)
                                         textDraft = ""
+                                        aiPromptDraft = ""
                                     }
                                 },
                                 enabled = textDraft.isNotBlank(),
@@ -335,6 +347,14 @@ fun RemindersScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = ViviIndigo,
                                     )
+                                    if (item.aiPrompt.isNotBlank()) {
+                                        Text(
+                                            text = "AI: ${item.aiPrompt}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ViviCyan,
+                                            maxLines = 2,
+                                        )
+                                    }
                                 }
                                 Switch(
                                     checked = item.enabled,

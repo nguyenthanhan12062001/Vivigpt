@@ -39,7 +39,10 @@ import androidx.compose.material.icons.outlined.SettingsSuggest
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.CompareArrows
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.TravelExplore
@@ -89,6 +92,9 @@ internal enum class QuickSlashCommand(val command: String, val icon: ImageVector
     AGENTS("/agents", Icons.Outlined.PersonOutline),
     ENV("/env", Icons.Outlined.Terminal),
     DOCTOR("/doctor", Icons.Outlined.MedicalServices),
+    ARENA("/arena", Icons.Outlined.CompareArrows),
+    IMAGINE("/imagine", Icons.Outlined.Image),
+    VOICE("/voice", Icons.Outlined.Mic),
     CLEAR("/clear", Icons.Outlined.DeleteOutline),
 }
 
@@ -157,6 +163,9 @@ internal fun ComposerSlashMenu(
                         QuickSlashCommand.AGENTS -> stringResource(R.string.slash_agents_sub)
                         QuickSlashCommand.ENV -> stringResource(R.string.slash_env_sub)
                         QuickSlashCommand.DOCTOR -> stringResource(R.string.slash_doctor_sub)
+                        QuickSlashCommand.ARENA -> stringResource(R.string.slash_arena_sub)
+                        QuickSlashCommand.IMAGINE -> stringResource(R.string.slash_imagine_sub)
+                        QuickSlashCommand.VOICE -> stringResource(R.string.slash_voice_sub)
                         QuickSlashCommand.CLEAR -> stringResource(R.string.slash_clear_sub)
                     }
                     Row(

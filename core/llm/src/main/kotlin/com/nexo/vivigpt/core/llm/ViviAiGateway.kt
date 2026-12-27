@@ -18,16 +18,19 @@ import com.google.firebase.ai.type.thinkingConfig
 import com.nexo.vivigpt.core.common.CompatHistory
 import com.nexo.vivigpt.core.common.ContextHygiene
 import com.nexo.vivigpt.core.common.RetryAfterParser
+import com.nexo.vivigpt.core.common.SettingsJsonCodecs
 import com.nexo.vivigpt.core.common.ThinkingSpecs
 import com.nexo.vivigpt.core.model.AiProviderKind
 import com.nexo.vivigpt.core.model.AppSettingsState
 import com.nexo.vivigpt.core.model.CatalogModelInfo
 import com.nexo.vivigpt.core.model.ChatMessage
 import com.nexo.vivigpt.core.model.FallbackPolicy
+import com.nexo.vivigpt.core.model.GeminiVerificationReport
 import com.nexo.vivigpt.core.model.HarnessRateLimitInfo
 import com.nexo.vivigpt.core.model.MessageRole
 import com.nexo.vivigpt.core.model.PendingAttachment
 import com.nexo.vivigpt.core.model.ThinkingLevelOption
+import com.nexo.vivigpt.core.model.WebCitation
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -71,6 +74,7 @@ sealed interface LlmStreamEvent {
         val reasoningText: String = "",
         val reasoningTokens: Long = 0L,
         val fallbackModelUsed: String? = null,
+        val groundingCitations: List<WebCitation> = emptyList(),
     ) : LlmStreamEvent
 }
 
@@ -83,12 +87,24 @@ class AiGatewayException(
     enum class ErrorCode {
         FIREBASE_DISABLED,
         MISSING_BYOK_KEY,
+        INVALID_API_KEY,
+        MODEL_NOT_FOUND,
+        QUOTA_EXCEEDED,
+        SAFETY_BLOCKED,
+        LOCATION_BLOCKED,
         OFFLINE_ENGINE_PENDING,
         TIMEOUT,
         HARNESS_FREE_LIMIT,
         NETWORK_OR_API,
     }
 }
+
+data class GeneratedImageResult(
+    val bytes: ByteArray,
+    val mimeType: String,
+    val revisedPrompt: String = "",
+    val modelUsed: String = "",
+)
 
 interface AiGateway {
     fun streamChat(
@@ -100,7 +116,22 @@ interface AiGateway {
         sessionSeed: String = "default",
     ): Flow<LlmStreamEvent>
 
+    suspend fun generateImage(
+        prompt: String,
+        settings: AppSettingsState,
+    ): Result<GeneratedImageResult>
+
     suspend fun verifyGeminiByokKey(apiKey: String): Result<Int>
+
+    suspend fun verifyGeminiByokDetailed(
+        apiKey: String,
+        selectedModelId: String = "gemini-2.5-flash",
+    ): Result<GeminiVerificationReport>
+
+    suspend fun pingGeminiByok(
+        apiKey: String,
+        modelId: String,
+    ): Result<String>
 
     suspend fun fetchEndpointModels(
         baseUrl: String,
@@ -217,6 +248,8 @@ class ViviAiGateway(
                     index < candidateTargets.lastIndex &&
                     (e is AiGatewayException && e.code in setOf(
                         AiGatewayException.ErrorCode.HARNESS_FREE_LIMIT,
+                        AiGatewayException.ErrorCode.QUOTA_EXCEEDED,
+                        AiGatewayException.ErrorCode.MODEL_NOT_FOUND,
                         AiGatewayException.ErrorCode.TIMEOUT,
                         AiGatewayException.ErrorCode.NETWORK_OR_API,
                     ))
@@ -255,7 +288,16 @@ class ViviAiGateway(
             }
 
             AiProviderKind.GEMINI_BYOK -> {
+                if (!settings.geminiByokEnabled) {
+                    throw AiGatewayException(
+                        AiGatewayException.ErrorCode.MISSING_BYOK_KEY,
+                        "Gemini BYOK is disabled in Providers settings.",
+                    )
+                }
                 val modelId = settings.activeModelId.ifBlank { settings.geminiByokModelId }
+                val discoveredIds = SettingsJsonCodecs
+                    .decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson)
+                    .map { it.id }
                 geminiByokGateway.streamGeminiByok(
                     rawApiKey = settings.geminiByokKey,
                     modelId = modelId,
@@ -264,6 +306,8 @@ class ViviAiGateway(
                     systemInstruction = systemInstruction,
                     thinkingLevel = settings.thinkingLevel,
                     imageAttachments = imageAttachments,
+                    discoveredModelIds = discoveredIds,
+                    googleSearchGrounding = settings.geminiSearchGroundingEnabled,
                     emitEvent = emitEvent,
                 )
             }
@@ -472,23 +516,31 @@ class ViviAiGateway(
         }
     }
 
-    override suspend fun verifyGeminiByokKey(apiKey: String): Result<Int> = withContext(Dispatchers.IO) {
-        runCatching {
-            val firstKey = SseStreamHelpers.parsePooledKeys(apiKey).firstOrNull().orEmpty().trim('"', '\'')
-            require(firstKey.isNotEmpty()) { "Empty API key" }
-            val request = Request.Builder()
-                .url("https://generativelanguage.googleapis.com/v1beta/models")
-                .header("x-goog-api-key", firstKey)
-                .get()
-                .build()
-            okHttp.newCall(request).execute().use { response ->
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) error("HTTP ${response.code}: ${extractErrorMessage(body)}")
-                val root = json.parseToJsonElement(body).jsonObject
-                root["models"]?.jsonArray?.size ?: 0
-            }
-        }
+    override suspend fun verifyGeminiByokKey(apiKey: String): Result<Int> {
+        val reportResult = verifyGeminiByokDetailed(apiKey, "gemini-2.5-flash")
+        return reportResult.fold(
+            onSuccess = { report ->
+                if (report.validKeyCount > 0) {
+                    Result.success(report.modelCount)
+                } else {
+                    val firstMsg = report.keyResults.firstOrNull()?.message.orEmpty().ifBlank { "All API keys failed" }
+                    Result.failure(IllegalStateException(firstMsg))
+                }
+            },
+            onFailure = { Result.failure(it) },
+        )
     }
+
+    override suspend fun verifyGeminiByokDetailed(
+        apiKey: String,
+        selectedModelId: String,
+    ): Result<GeminiVerificationReport> =
+        geminiByokGateway.verifyKeysAndDiscoverModels(apiKey, selectedModelId)
+
+    override suspend fun pingGeminiByok(
+        apiKey: String,
+        modelId: String,
+    ): Result<String> = geminiByokGateway.pingModel(apiKey, modelId)
 
     override suspend fun fetchEndpointModels(
         baseUrl: String,
@@ -525,6 +577,94 @@ class ViviAiGateway(
 
     override suspend fun fetchModelsDevCatalog(): Result<Map<String, CatalogModelInfo>> =
         catalogClient.fetchModelsDevCatalog()
+
+    override suspend fun generateImage(
+        prompt: String,
+        settings: AppSettingsState,
+    ): Result<GeneratedImageResult> {
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Image prompt is empty"))
+        }
+        if (settings.geminiByokEnabled && settings.geminiByokKey.isNotBlank()) {
+            val geminiRes = geminiByokGateway.generateImage(cleanPrompt, settings.geminiByokKey)
+            if (geminiRes.isSuccess) return geminiRes
+            val fallbackEp = settings.customEndpoints.firstOrNull { !it.isAnthropic && it.apiKey.isNotBlank() }
+                ?: return geminiRes
+            return generateOpenAiCompatImage(cleanPrompt, fallbackEp)
+        }
+        val openAiEp = settings.customEndpoints.firstOrNull { !it.isAnthropic && it.apiKey.isNotBlank() }
+        if (openAiEp != null) {
+            return generateOpenAiCompatImage(cleanPrompt, openAiEp)
+        }
+        return Result.failure(
+            AiGatewayException(
+                AiGatewayException.ErrorCode.MISSING_BYOK_KEY,
+                "Configure a Gemini BYOK key or OpenAI-compatible API key in Providers to generate images.",
+            ),
+        )
+    }
+
+    private suspend fun generateOpenAiCompatImage(
+        prompt: String,
+        endpoint: com.nexo.vivigpt.core.model.CustomOpenAiEndpoint,
+    ): Result<GeneratedImageResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanBase = endpoint.baseUrl.trim().trimEnd('/')
+            val url = when {
+                cleanBase.endsWith("/images/generations") -> cleanBase
+                cleanBase.endsWith("/chat/completions") -> cleanBase.removeSuffix("/chat/completions") + "/images/generations"
+                cleanBase.endsWith("/responses") -> cleanBase.removeSuffix("/responses") + "/images/generations"
+                else -> "$cleanBase/images/generations"
+            }
+            val modelName = if ("dall-e" in endpoint.modelId.lowercase() || "gpt-image" in endpoint.modelId.lowercase()) {
+                endpoint.modelId
+            } else {
+                "gpt-image-1"
+            }
+            val payload = buildJsonObject {
+                put("model", modelName)
+                put("prompt", prompt)
+                put("n", 1)
+                put("size", "1024x1024")
+                put("response_format", "b64_json")
+            }.toString()
+            val req = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${SseStreamHelpers.parsePooledKeys(endpoint.apiKey).firstOrNull().orEmpty()}")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .build()
+            okHttp.newCall(req).execute().use { res ->
+                val raw = res.body?.string().orEmpty()
+                if (!res.isSuccessful) {
+                    throw AiGatewayException(
+                        AiGatewayException.ErrorCode.NETWORK_OR_API,
+                        "HTTP ${res.code}: ${extractErrorMessage(raw)}",
+                    )
+                }
+                val root = json.parseToJsonElement(raw).jsonObject
+                val item = root["data"]?.jsonArray?.firstOrNull()?.jsonObject
+                    ?: error("No image data returned")
+                val revised = item["revised_prompt"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { prompt }
+                val b64 = item["b64_json"]?.jsonPrimitive?.contentOrNull
+                val imgUrl = item["url"]?.jsonPrimitive?.contentOrNull
+                val bytes = when {
+                    !b64.isNullOrBlank() -> Base64.decode(b64, Base64.DEFAULT)
+                    !imgUrl.isNullOrBlank() -> okHttp.newCall(Request.Builder().url(imgUrl).get().build()).execute().use { dl ->
+                        if (!dl.isSuccessful) error("Failed to download generated image HTTP ${dl.code}")
+                        dl.body?.bytes() ?: error("Empty downloaded image")
+                    }
+                    else -> error("Missing image bytes or URL")
+                }
+                GeneratedImageResult(
+                    bytes = bytes,
+                    mimeType = "image/png",
+                    revisedPrompt = revised,
+                    modelUsed = modelName,
+                )
+            }
+        }
+    }
 
     private suspend fun streamOpenAiCompatible(
         url: String,

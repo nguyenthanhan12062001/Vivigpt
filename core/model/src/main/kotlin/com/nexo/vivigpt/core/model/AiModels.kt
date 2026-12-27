@@ -134,7 +134,54 @@ data class HarnessRateLimitInfo(
     val detail: String = "",
 )
 
+@Serializable
+data class GeminiDiscoveredModel(
+    val id: String,
+    val displayName: String,
+    val description: String = "",
+    val inputTokenLimit: Int = 1_000_000,
+    val outputTokenLimit: Int = 65_536,
+    val supportsThinking: Boolean = false,
+)
+
+@Serializable
+enum class GeminiKeyHealthStatus {
+    VALID,
+    INVALID_KEY,
+    QUOTA_EXCEEDED,
+    LOCATION_BLOCKED,
+    NETWORK_ERROR,
+}
+
+@Serializable
+data class GeminiKeyVerificationItem(
+    val maskedKey: String,
+    val status: GeminiKeyHealthStatus,
+    val httpCode: Int? = null,
+    val message: String = "",
+)
+
+@Serializable
+data class GeminiVerificationReport(
+    val discoveredModels: List<GeminiDiscoveredModel>,
+    val keyResults: List<GeminiKeyVerificationItem>,
+    val selectedModelFound: Boolean,
+    val selectedModelId: String,
+    val endpoint: String = "https://generativelanguage.googleapis.com/v1beta/models",
+) {
+    val validKeyCount: Int
+        get() = keyResults.count { it.status == GeminiKeyHealthStatus.VALID }
+
+    val totalKeyCount: Int
+        get() = keyResults.size
+
+    val modelCount: Int
+        get() = discoveredModels.size
+}
+
 object DefaultModelCatalog {
+    const val AUTO_ROUTER_MODEL_ID = "auto"
+
     val geminiFreePrimary = ModelOption(
         id = "gemini-4-hydrogen",
         displayName = "Gemini 4 Hydrogen",
@@ -166,15 +213,68 @@ object DefaultModelCatalog {
 
     val geminiByokModels = listOf(
         ModelOption(
+            id = "gemini-2.5-flash",
+            displayName = "Gemini 2.5 Flash",
+            provider = AiProviderKind.GEMINI_BYOK,
+            badgeText = "BYOK",
+            supportedThinkingLevels = listOf(
+                ThinkingLevelOption.OFF,
+                ThinkingLevelOption.MINIMAL,
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingLevelOption.LOW,
+            contextLength = 1_048_576,
+        ),
+        ModelOption(
+            id = "gemini-2.5-pro",
+            displayName = "Gemini 2.5 Pro",
+            provider = AiProviderKind.GEMINI_BYOK,
+            badgeText = "BYOK",
+            supportedThinkingLevels = listOf(
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingLevelOption.MEDIUM,
+            contextLength = 1_048_576,
+        ),
+        ModelOption(
+            id = "gemini-2.5-flash-lite",
+            displayName = "Gemini 2.5 Flash-Lite",
+            provider = AiProviderKind.GEMINI_BYOK,
+            badgeText = "BYOK",
+            supportedThinkingLevels = listOf(
+                ThinkingLevelOption.OFF,
+                ThinkingLevelOption.MINIMAL,
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
+            ),
+            defaultThinkingLevel = ThinkingLevelOption.MINIMAL,
+            contextLength = 1_048_576,
+        ),
+        ModelOption(
+            id = "gemini-2.0-flash",
+            displayName = "Gemini 2.0 Flash",
+            provider = AiProviderKind.GEMINI_BYOK,
+            badgeText = "BYOK",
+            supportsThinking = false,
+            supportedThinkingLevels = emptyList(),
+            defaultThinkingLevel = ThinkingLevelOption.OFF,
+            contextLength = 1_048_576,
+        ),
+        ModelOption(
             id = "gemini-4-hydrogen",
-            displayName = "Gemini 4 Hydrogen",
+            displayName = "Gemini 4 Hydrogen (Preview)",
             provider = AiProviderKind.GEMINI_BYOK,
             badgeText = "BYOK",
             contextLength = 1_000_000,
         ),
         ModelOption(
             id = "gemini-helium",
-            displayName = "Gemini Helium",
+            displayName = "Gemini Helium (Preview)",
             provider = AiProviderKind.GEMINI_BYOK,
             badgeText = "BYOK",
             supportedThinkingLevels = listOf(
@@ -189,7 +289,7 @@ object DefaultModelCatalog {
         ),
         ModelOption(
             id = "gemini-3.5-flash-lite",
-            displayName = "Gemini 3.5 Flash-Lite",
+            displayName = "Gemini 3.5 Flash-Lite (Preview)",
             provider = AiProviderKind.GEMINI_BYOK,
             badgeText = "BYOK",
             supportedThinkingLevels = listOf(

@@ -5,9 +5,23 @@ import java.util.Locale
 
 object ThinkingSpecs {
 
+    fun supportsThinkingConfig(modelId: String): Boolean {
+        val lower = modelId.lowercase(Locale.ROOT)
+        if ("gemini-2.0" in lower || "gemini-1.5" in lower || "gemini-1.0" in lower) {
+            return "thinking" in lower
+        }
+        return "gemini-2.5" in lower ||
+            "gemini-3" in lower ||
+            "gemini-4" in lower ||
+            "hydrogen" in lower ||
+            "helium" in lower ||
+            "thinking" in lower
+    }
+
     fun supportedLevelsFor(modelId: String): List<ThinkingLevelOption> {
         val lower = modelId.lowercase(Locale.ROOT)
         return when {
+            "gemini-2.0" in lower && "thinking" !in lower -> emptyList()
             "hydrogen" in lower || "gemini-4" in lower || "gemini-2.5-pro" in lower -> listOf(
                 ThinkingLevelOption.LOW,
                 ThinkingLevelOption.MEDIUM,
@@ -19,6 +33,13 @@ object ThinkingSpecs {
                 ThinkingLevelOption.MEDIUM,
                 ThinkingLevelOption.HIGH,
                 ThinkingLevelOption.XHIGH,
+            )
+            "gemini-2.5-flash" in lower -> listOf(
+                ThinkingLevelOption.OFF,
+                ThinkingLevelOption.MINIMAL,
+                ThinkingLevelOption.LOW,
+                ThinkingLevelOption.MEDIUM,
+                ThinkingLevelOption.HIGH,
             )
             "flash-lite" in lower || "flash" in lower -> listOf(
                 ThinkingLevelOption.MINIMAL,
@@ -63,6 +84,7 @@ object ThinkingSpecs {
 
     fun clampLevel(modelId: String, requested: ThinkingLevelOption): ThinkingLevelOption {
         val supported = supportedLevelsFor(modelId)
+        if (supported.isEmpty()) return ThinkingLevelOption.OFF
         if (requested in supported) return requested
         val ordinal = requested.ordinal
         return supported.minByOrNull { kotlin.math.abs(it.ordinal - ordinal) } ?: ThinkingLevelOption.LOW

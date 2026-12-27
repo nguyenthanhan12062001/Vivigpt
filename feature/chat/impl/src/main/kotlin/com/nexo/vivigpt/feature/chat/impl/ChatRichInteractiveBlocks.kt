@@ -59,6 +59,7 @@ import com.nexo.vivigpt.core.common.sanitizeHttpUrl
 import com.nexo.vivigpt.core.designsystem.R
 import com.nexo.vivigpt.core.designsystem.theme.JetBrainsMonoFontFamily
 import com.nexo.vivigpt.core.model.WebCitation
+import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,12 +71,81 @@ import kotlin.math.roundToInt
  * Keyed per component `id` so inputs, checkboxes, radios, selects, sliders, and dates stay stable.
  */
 @Stable
-internal class RichUiInteractionState {
+internal class RichUiInteractionState(
+    private val onPersist: ((String) -> Unit)? = null,
+) {
     val textValues = mutableStateMapOf<String, String>()
     val boolValues = mutableStateMapOf<String, Boolean>()
     val numberValues = mutableStateMapOf<String, Double>()
     val fieldLabels = mutableStateMapOf<String, String>()
     val formErrors = mutableStateMapOf<String, String>()
+
+    fun setPersistedText(id: String, value: String) {
+        textValues[id] = value
+        notifyChanged()
+    }
+
+    fun removePersistedText(id: String) {
+        textValues.remove(id)
+        notifyChanged()
+    }
+
+    fun setPersistedBool(id: String, value: Boolean) {
+        boolValues[id] = value
+        notifyChanged()
+    }
+
+    fun setPersistedNumber(id: String, value: Double) {
+        numberValues[id] = value
+        notifyChanged()
+    }
+
+    fun toPersistedJson(): String {
+        val root = JSONObject()
+        val textsObj = JSONObject()
+        textValues.forEach { (k, v) -> textsObj.put(k, v) }
+        val boolsObj = JSONObject()
+        boolValues.forEach { (k, v) -> boolsObj.put(k, v) }
+        val numsObj = JSONObject()
+        numberValues.forEach { (k, v) -> if (v.isFinite()) numsObj.put(k, v) }
+        root.put("texts", textsObj)
+        root.put("bools", boolsObj)
+        root.put("numbers", numsObj)
+        return root.toString()
+    }
+
+    fun hydrateFromJson(raw: String) {
+        if (raw.isBlank()) return
+        runCatching {
+            val root = JSONObject(raw)
+            root.optJSONObject("texts")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    textValues.putIfAbsent(k, obj.optString(k))
+                }
+            }
+            root.optJSONObject("bools")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    boolValues.putIfAbsent(k, obj.optBoolean(k))
+                }
+            }
+            root.optJSONObject("numbers")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val v = obj.optDouble(k, Double.NaN)
+                    if (v.isFinite()) numberValues.putIfAbsent(k, v)
+                }
+            }
+        }
+    }
+
+    private fun notifyChanged() {
+        onPersist?.invoke(toPersistedJson())
+    }
 
     fun ensureText(id: String, label: String, initial: String): String {
         fieldLabels[id] = label
@@ -166,8 +236,17 @@ internal class RichUiInteractionState {
 }
 
 @Composable
-internal fun rememberRichUiInteractionState(messageKey: Any): RichUiInteractionState =
-    remember(messageKey) { RichUiInteractionState() }
+internal fun rememberRichUiInteractionState(
+    messageKey: Any,
+    persistedJson: String? = null,
+    onPersist: ((String) -> Unit)? = null,
+): RichUiInteractionState {
+    val state = remember(messageKey) { RichUiInteractionState(onPersist) }
+    androidx.compose.runtime.LaunchedEffect(persistedJson) {
+        if (!persistedJson.isNullOrBlank()) state.hydrateFromJson(persistedJson)
+    }
+    return state
+}
 
 internal data class RichUiActionCallbacks(
     val onSendPrompt: (String) -> Unit,
@@ -199,7 +278,7 @@ internal fun dispatchUiAction(
         }
         is UiAction.ToggleState -> {
             val current = state.boolValues[action.targetId] ?: false
-            state.boolValues[action.targetId] = !current
+            state.setPersistedBool(action.targetId, !current)
         }
         is UiAction.OpenCitation -> {
             sanitizeHttpUrl(action.url)?.let { safeUrl ->
@@ -304,7 +383,7 @@ internal fun RichTextInputNode(
     val labelText = if (node.required) "${node.label} *" else node.label
     OutlinedTextField(
         value = value,
-        onValueChange = { state.textValues[node.id] = it },
+        onValueChange = { state.setPersistedText(node.id, it) },
         label = { Text(labelText) },
         placeholder = if (node.placeholder.isNotBlank()) ({ Text(node.placeholder) }) else null,
         supportingText = if (node.helper.isNotBlank()) ({ Text(node.helper) }) else null,
@@ -326,7 +405,7 @@ internal fun RichTextareaNode(
     val labelText = if (node.required) "${node.label} *" else node.label
     OutlinedTextField(
         value = value,
-        onValueChange = { state.textValues[node.id] = it },
+        onValueChange = { state.setPersistedText(node.id, it) },
         label = { Text(labelText) },
         placeholder = if (node.placeholder.isNotBlank()) ({ Text(node.placeholder) }) else null,
         supportingText = if (node.helper.isNotBlank()) ({ Text(node.helper) }) else null,
@@ -351,7 +430,7 @@ internal fun RichCheckboxNode(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Checkbox) { state.boolValues[node.id] = !checked }
+            .clickable(role = Role.Checkbox) { state.setPersistedBool(node.id, !checked) }
             .padding(horizontal = 4.dp, vertical = 4.dp)
             .testTag("rich_checkbox_${node.id}"),
         verticalAlignment = Alignment.CenterVertically,
@@ -406,7 +485,7 @@ internal fun RichRadioGroupNode(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .clickable(role = Role.RadioButton) { state.textValues[node.id] = opt.value }
+                    .clickable(role = Role.RadioButton) { state.setPersistedText(node.id, opt.value) }
                     .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -466,7 +545,7 @@ internal fun RichSelectNode(
                 DropdownMenuItem(
                     text = { Text(opt.label) },
                     onClick = {
-                        state.textValues[node.id] = opt.value
+                        state.setPersistedText(node.id, opt.value)
                         expanded = false
                     },
                 )
@@ -523,7 +602,7 @@ internal fun RichSliderNode(
                 } else {
                     raw.toDouble().coerceIn(node.min, node.max)
                 }
-                state.numberValues[node.id] = snapped
+                state.setPersistedNumber(node.id, snapped)
             },
             valueRange = node.min.toFloat()..node.max.toFloat(),
             steps = stepsCount,
@@ -584,7 +663,7 @@ internal fun RichDatePickerNode(
                             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
                                 timeZone = TimeZone.getTimeZone("UTC")
                             }
-                            state.textValues[node.id] = fmt.format(Date(millis))
+                            state.setPersistedText(node.id, fmt.format(Date(millis)))
                         }
                         showDialog = false
                     },

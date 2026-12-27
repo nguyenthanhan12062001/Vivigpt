@@ -69,6 +69,8 @@ internal fun MarkdownResponseBody(
     onOpenCitation: (WebCitation) -> Unit = {},
     onCopyCode: (String) -> Unit,
     onCopyTsv: (String) -> Unit = {},
+    onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
+    onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
 ) {
     val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
     val linkColor = MaterialTheme.colorScheme.primary
@@ -228,6 +230,7 @@ internal fun MarkdownResponseBody(
                             source = block.code,
                             inkColor = textColor,
                             onCopy = onCopyCode,
+                            onOpenCanvas = onOpenCanvas,
                         )
                     } else {
                         HighlightedCodeCard(
@@ -235,6 +238,7 @@ internal fun MarkdownResponseBody(
                             code = block.code,
                             textColor = textColor,
                             onCopy = onCopyCode,
+                            onOpenCanvas = onOpenCanvas,
                         )
                     }
                 }
@@ -251,6 +255,7 @@ internal fun MarkdownResponseBody(
                         onOpenUrl = onOpenUrl,
                         onOpenCitation = onOpenCitation,
                         onCopyTsv = onCopyTsv,
+                        onPinBlock = onPinBlock,
                     )
                 }
 

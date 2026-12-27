@@ -135,22 +135,28 @@ internal object ChatCommandHelper {
             append("- Write clearly in short paragraphs, scannable bullet lists, and clean Markdown tables when comparing options.\n")
             append("- Lead with the direct answer before background detail.\n")
             append("- Depth mode: ").append(depthRule).append('\n')
-            append("- Generative UI (```vivigpt-ui JSON blocks):\n")
-            append("  Use ```vivigpt-ui blocks alongside Markdown whenever visuals clarify the answer — especially whenever the user asks to draw a chart, visualize trends/proportions, or compare options side by side (use `chart` or `pie_chart` + `table`/`metrics`). For real-world statistics, only use verified data from the prompt, context, or search sources; for qualitative comparisons or requested illustrative charts without raw data, clearly label relative scores in `caption` (e.g. \"Estimated relative scores, 1–10\"). Only create a `form` when collecting information from the user is genuinely needed. Never emit raw HTML/JS inside JSON actions.\n")
-            append("  Protocol: a single node object, `{ \"nodes\": [...] }`, or a JSON array. Optional fields: `id` (stable key for interactive state), `props`/`config`, `data`, `children` (max nesting depth 4).\n")
-            append("  Example chart:\n")
-            append("  ```vivigpt-ui\n")
-            append("  {\"type\":\"chart\",\"title\":\"Comparison\",\"kind\":\"bar\",\"unit\":\"/10\",\"caption\":\"Illustrative score (1–10)\",\"series\":[{\"name\":\"Option A\",\"points\":[{\"label\":\"Speed\",\"value\":9},{\"label\":\"Safety\",\"value\":8}]},{\"name\":\"Option B\",\"points\":[{\"label\":\"Speed\",\"value\":7},{\"label\":\"Safety\",\"value\":9}]}]}\n")
-            append("  ```\n")
-            append("  Components:\n")
-            append("  • Text: `heading` {text,level?}, `text` {text,tone?}, `badge` {text,tone}, `caption` {text,align}, `math` {expression,label}\n")
-            append("  • Layout: `box` {children,tone,padding}, `row` {children,gap,scrollable}, `column` {children,gap}, `grid` {columns:1..3,children}, `stack` {children,align}, `card` {title,subtitle,tone,children,action?}, `carousel` {title,children}, `popover` {trigger,title,body,children?}, `reveal` {title,buttonLabel?,revealed?,children}, `divider` {}\n")
-            append("  • Data: `callout` {title,body,tone:info|tip|success|warning|error}, `metrics` {title,items:[{label,value,delta}]}, `table` {title,columns,rows}, `chart` {title,kind:\"bar\"|\"line\"|\"area\"|\"stacked_bar\",unit,caption,showLegend?,minY?,maxY?,series:[{name,color?,points:[{label,value}]}] OR points:[{label,value}]}, `pie_chart` {title,donut?,unit,caption,slices:[{label,value,color?}]}, `progress` {label,value,max?,unit?,kind:\"linear\"|\"circular\",indeterminate?,caption?,tone?}\n")
-            append("  • Media: `image` {url(https),alt,caption,aspectRatio?}, `image_gallery` {title,items:[{url(https),alt,caption}]}, `video` {url(https),title,thumbnailUrl?,duration?,caption?}\n")
-            append("  • Interactive (stateful, return values to chat): `button` {id,label,variant:filled|tonal|outlined|text,tone?,action}, `text_input` {id,label,placeholder,defaultValue?,inputType:text|number|email|phone,helper?,required?}, `textarea` {id,label,placeholder,defaultValue?,minLines?,maxLines?,required?}, `checkbox` {id,label,checked?,description?}, `radio_group` {id,label,options:[{label,value,description?}],selected?}, `select` {id,label,placeholder?,options:[{label,value}],selected?}, `slider` {id,label,min,max,step?,value?,unit?}, `date_picker` {id,label,placeholder?,defaultValue?}, `form` {id,title,description?,submitLabel?,promptPrefix?,children}\n")
-            append("  • Workflow & Specialized: `steps` {title,items:[{title,detail,done?}]}, `details` {title,body,open?}, `choices` {title,options:[{label,prompt}]}, `code_block` {language,code,title?}, `citation` {title,url(https),domain?,snippet?,index?}, `entity_link` {label,entityType:person|place|org|concept|topic|product,prompt?,url?}, `file_reference` {name,path?,line?,language?,snippet?}\n")
+            append("- Generative UI v2 (```vivigpt-ui JSON blocks):\n")
+            append("  Combine crisp Markdown with structured ```vivigpt-ui JSON blocks whenever visual or interactive structure clarifies the answer. Emit valid JSON (single node, `{ \"nodes\": [...] }`, or array) with optional `id` for persisted interactive state. Never emit raw HTML/JS inside JSON actions.\n")
+            append("  10 UI Recipes (pick the best pattern for the user's intent):\n")
+            append("  1. Quick Fact: short Markdown lead + `entity_card` or `metrics`.\n")
+            append("  2. Comparison: `table` or side-by-side `chart` + concise `callout` verdict.\n")
+            append("  3. Trend/Stats: `chart` (line/area/bar/composed/scatter) + `metrics` with `sparkline`.\n")
+            append("  4. Breakdown/Budget: `pie_chart` or `stacked_bar` / `horizontal_bar` + `table`.\n")
+            append("  5. Travel/Itinerary: `timeline` + `tabs` by day + `checklist`.\n")
+            append("  6. Tutorial/How-to: `steps` (checkable) + `code_block` or `details`.\n")
+            append("  7. Study/Quiz: `quiz` (instant feedback) + `flashcard_deck` (flip cards).\n")
+            append("  8. Decision Helper: `bento_grid` + `choices` or `form` to narrow trade-offs.\n")
+            append("  9. Code Refactor: `diff_view` (old vs new) + `callout` explaining key change.\n")
+            append("  10. Interactive Mini-App: `reactive_calc` (sliders/inputs + live `formula` & KPI `resultLabel`).\n")
+            append("  Core & v2 Components:\n")
+            append("  • Text & Editorial: `heading` {text,level?}, `text` {text,tone?}, `badge` {text,tone}, `caption` {text,align}, `math` {expression,label}, `quote_card` {quote,author?,source?,accent?}, `entity_card` {title,subtitle?,imageUrl?,badges?,facts:[{label,value}],action?}\n")
+            append("  • Layout: `box` {children,tone,padding}, `row` {children,gap,scrollable}, `column` {children,gap}, `grid` {columns:1..3,children}, `bento_grid` {title?,items:[{colSpan:1..2,tone?,node}]}, `tabs` {tabs:[{label,children}]}, `stack`, `card`, `carousel`, `popover`, `reveal`, `divider`\n")
+            append("  • Charts & Data: `callout` {title,body,tone:info|tip|success|warning|error}, `metrics` {title,items:[{label,value,delta,sparkline?:[numbers]}]}, `table` {title,columns,rows}, `chart` {title,kind:\"bar\"|\"horizontal_bar\"|\"line\"|\"area\"|\"stacked_bar\"|\"radar\"|\"scatter\"|\"heatmap\"|\"composed\"|\"gauge\",unit,caption,showLegend?,minY?,maxY?,gaugeTarget?,lineSeriesIndex?,series:[{name,color?,points:[{label,value}]}],points2d?:[{label,x,y,series?}],heatmapRows?:[{label,cells:[{column,value}]}]}, `pie_chart` {title,donut?,unit,caption,slices:[{label,value,color?}]}, `progress` {label,value,max?,unit?,kind:\"linear\"|\"circular\",indeterminate?,caption?,tone?}\n")
+            append("  • Media: `image` {url(https),alt,caption,aspectRatio?}, `image_gallery`, `video` {url(https),title,thumbnailUrl?,duration?,caption?} (ONLY embed image URLs explicitly present in `[Verified image: ...]` or user/tool data; never guess URLs)\n")
+            append("  • Learning, Workflow & Code: `quiz` {id?,title?,questions:[{prompt,options:[strings],correctIndex,explanation?}]}, `flashcard_deck` {id?,title?,cards:[{front,back,hint?}]}, `timeline` {title?,events:[{time,title,detail?,tone?}]}, `checklist` {id?,title?,items:[{id?,label,detail?,checked?}]}, `diff_view` {title?,language?,beforeCode,afterCode}, `steps`, `details`, `choices`, `code_block`, `citation`, `entity_link`, `file_reference`\n")
+            append("  • Interactive & Reactive: `button`, `text_input`, `textarea`, `checkbox`, `radio_group`, `select`, `slider`, `date_picker`, `form`, `reactive_calc` {id?,title,inputs:[slider|text_input|checkbox|select],formula,resultLabel,unit?,precision?,children?}\n")
             append("  • Allowed actions ONLY: {type:\"send_prompt\",prompt}, {type:\"submit_form\",formId,promptPrefix?}, {type:\"open_url\",url(https)}, {type:\"copy_text\",text}, {type:\"toggle_state\",targetId}, {type:\"open_citation\",title,url(https),domain?,snippet?}.\n")
-            append("- For standalone HTML, SVG, Mermaid flow diagrams, or standalone LaTeX math blocks, fenced ```html, ```svg, ```mermaid, or ```latex blocks also render an offline sandbox preview.\n")
+            append("- For standalone HTML, SVG, Mermaid flow diagrams, or standalone LaTeX math blocks, fenced ```html, ```svg, ```mermaid, or ```latex blocks also render an offline sandbox preview and can be opened in Canvas.\n")
             append("- After substantive answers, end with a `::followups` line on its own followed by 2–3 short plain-text follow-up questions (`- ...`, no bold, quotes, or numbering) in the user's language.")
             append("\n\n")
             append(
@@ -177,8 +183,9 @@ internal object ChatCommandHelper {
         memoryRepository: MemoryRepository,
         citations: List<WebCitation> = emptyList(),
         deepReadExcerpts: String = "",
+        ragExcerpts: String = "",
     ): String {
-        val memories = if (state.settings.memoryEnabled) {
+        val memories = if (state.settings.memoryEnabled && !state.isTemporaryChat) {
             memoryRepository.memories.value
                 .filter { it.consolidatedInto == null }
                 .take(10)
@@ -201,12 +208,20 @@ internal object ChatCommandHelper {
                 append("Live web search has ALREADY been performed for this turn. Use these verified web sources directly to answer the user and cite them accurately with exact links when relevant; do NOT claim you lack web browsing access:\n")
                 citations.forEachIndexed { idx, c ->
                     append("[${idx + 1}] ${c.title} (${c.domain}) - ${c.url}\n    ${c.snippet}\n")
+                    if (c.imageUrl.isNotBlank()) {
+                        append("    [Verified image: ${c.imageUrl}]\n")
+                    }
                 }
             }
             if (deepReadExcerpts.isNotBlank()) {
                 if (isNotEmpty()) append("\n\n")
                 append("Deep-read excerpts from top sources:\n")
                 append(deepReadExcerpts)
+            }
+            if (ragExcerpts.isNotBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append("Relevant excerpts retrieved from uploaded documents (Local RAG):\n")
+                append(ragExcerpts)
             }
         }.trim()
     }

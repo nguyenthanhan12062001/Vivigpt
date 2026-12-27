@@ -44,8 +44,8 @@ import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FormatQuote
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SmartToy
@@ -237,7 +237,7 @@ internal fun UserMessageRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -249,16 +249,16 @@ internal fun UserMessageRow(
             Surface(
                 modifier = Modifier
                     .widthIn(max = 320.dp)
-                    .clip(RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp))
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
                     .combinedClickable(
                         onClick = {},
                         onLongClick = onLongPress,
                     ),
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 22.dp, bottomEnd = 6.dp),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp),
                 color = glass.userBubbleContainer,
-                border = if (highlighted) BorderStroke(2.dp, scheme.primary) else null,
+                border = if (highlighted) BorderStroke(1.5.dp, scheme.primary) else null,
             ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 15.dp, vertical = 11.dp)) {
                     UserMessageAttachmentRow(
                         attachmentNames = message.attachments,
                         localImagePaths = message.turnMetrics?.attachmentLocalFiles.orEmpty(),
@@ -307,30 +307,14 @@ internal fun UserMessageRow(
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                modifier = Modifier.size(32.dp),
-                shape = CircleShape,
-                color = glass.glassSurfaceElevated,
-                border = BorderStroke(1.dp, glass.glassBorder),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Outlined.PersonOutline,
-                        contentDescription = null,
-                        tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
         }
         val memId = message.memoryReceiptId
         val memText = message.memoryReceiptText
         if (!memId.isNullOrBlank() && !memText.isNullOrBlank()) {
             Surface(
                 shape = RoundedCornerShape(50),
-                color = ViviViolet.copy(alpha = 0.14f),
-                border = BorderStroke(1.dp, ViviViolet.copy(alpha = 0.28f)),
+                color = ViviViolet.copy(alpha = 0.12f),
+                border = BorderStroke(0.5.dp, ViviViolet.copy(alpha = 0.28f)),
                 modifier = Modifier.testTag("memory_receipt_chip"),
             ) {
                 Row(
@@ -376,6 +360,7 @@ internal fun AssistantMessageRow(
     isLatestAssistant: Boolean = false,
     isSpeaking: Boolean,
     isGenerating: Boolean,
+    showDeveloperMetrics: Boolean = false,
     findQuery: String = "",
     liveActivitySteps: List<TurnActivityStep> = emptyList(),
     activeTurnStartedAtMs: Long = 0L,
@@ -392,6 +377,11 @@ internal fun AssistantMessageRow(
     onSendFollowUp: (String) -> Unit = {},
     onOpenUrl: (String) -> Unit = {},
     onOpenCitation: ((WebCitation) -> Unit)? = null,
+    initialRichStateJson: String? = null,
+    onSaveRichUiState: ((messageId: String, stateJson: String) -> Unit)? = null,
+    onPinBlock: ((title: String, markdown: String) -> Unit)? = null,
+    onOpenCanvas: ((language: String, source: String) -> Unit)? = null,
+    onOpenImage: (String, String) -> Unit = { _, _ -> },
 ) {
     val glass = LocalViviGlass.current
     val scheme = MaterialTheme.colorScheme
@@ -399,7 +389,9 @@ internal fun AssistantMessageRow(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDeleteDialog by remember { mutableStateOf(false) }
+    var turnDetailsOpen by remember { mutableStateOf(false) }
     var moreActionsOpen by remember { mutableStateOf(false) }
+    var sourcesExpanded by remember(message.id) { mutableStateOf(false) }
 
     fun copyPlain(value: String) {
         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -413,7 +405,11 @@ internal fun AssistantMessageRow(
     val parsed = remember(displayText, message.isStreaming) {
         parseRichMessage(displayText, live = message.isStreaming)
     }
-    val richUiState = rememberRichUiInteractionState(message.id)
+    val richUiState = rememberRichUiInteractionState(
+        messageKey = message.id,
+        persistedJson = initialRichStateJson,
+        onPersist = onSaveRichUiState?.let { saveFn -> { json -> saveFn(message.id, json) } },
+    )
     val segmentHeadings = remember(parsed.segments) {
         parsed.segments.map { seg ->
             if (seg is RichSegment.Markdown) {
@@ -429,8 +425,8 @@ internal fun AssistantMessageRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (message.isStreaming || message.reasoningDurationMs > 0L || message.citations.isNotEmpty() || message.turnMetrics?.stoppedByUser == true) {
             ChatThinkingAndActivityPill(
@@ -443,25 +439,29 @@ internal fun AssistantMessageRow(
 
         val showAnswerCard = displayText.isNotBlank() || message.isError || (!message.isStreaming && message.text.isNotBlank())
         if (showAnswerCard) {
-            val cardColor = if (message.isError) scheme.errorContainer else glass.assistantCardContainer
+            val useFramedBox = message.isError || highlighted
+            val cardColor = when {
+                message.isError -> scheme.errorContainer
+                highlighted -> scheme.primaryContainer.copy(alpha = 0.22f)
+                else -> Color.Transparent
+            }
             val inkColor = if (message.isError) scheme.onErrorContainer else glass.assistantCardContent
             val showFooter = !message.isStreaming && message.text.isNotBlank()
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = if (useFramedBox) RoundedCornerShape(18.dp) else RoundedCornerShape(0.dp),
                 color = cardColor,
-                border = BorderStroke(
-                    width = if (highlighted) 2.dp else 1.dp,
-                    color = if (highlighted) scheme.primary else glass.glassBorder,
-                ),
+                border = when {
+                    highlighted -> BorderStroke(1.5.dp, scheme.primary)
+                    message.isError -> BorderStroke(0.5.dp, scheme.error.copy(alpha = 0.35f))
+                    else -> null
+                },
             ) {
                 Column(
                     modifier = Modifier
                         .padding(
-                            start = 16.dp,
-                            end = 16.dp,
-                            top = 14.dp,
-                            bottom = if (showFooter) 2.dp else 14.dp,
+                            horizontal = if (useFramedBox) 14.dp else 0.dp,
+                            vertical = if (useFramedBox) 12.dp else 2.dp,
                         )
                         .keepLiveAnswerHeight(live = message.isStreaming, textLength = displayText.length),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -509,6 +509,8 @@ internal fun AssistantMessageRow(
                                                     copyPlain(tsv)
                                                     onCopyTsv(tsv)
                                                 },
+                                                onOpenCanvas = onOpenCanvas,
+                                                onPinBlock = onPinBlock,
                                             )
                                         }
                                     }
@@ -529,69 +531,110 @@ internal fun AssistantMessageRow(
                                             if (onOpenCitation != null) onOpenCitation(cit)
                                             else runCatching { uriHandler.openUri(cit.url) }
                                         },
+                                        onPinBlock = onPinBlock,
+                                        onOpenCanvas = onOpenCanvas,
                                         interactionState = richUiState,
+                                    )
+                                }
+                                is RichSegment.UiSkeleton -> {
+                                    RichSkeletonCard(
+                                        typeHint = segment.typeHint,
+                                        titleHint = segment.titleHint,
+                                        inkColor = inkColor,
                                     )
                                 }
                             }
                         }
+                        val localFiles = message.turnMetrics?.attachmentLocalFiles.orEmpty()
+                        if (localFiles.isNotEmpty()) {
+                            UserMessageAttachmentRow(
+                                attachmentNames = message.attachments.ifEmpty { localFiles.keys.toList() },
+                                localImagePaths = localFiles,
+                                bubbleContentColor = inkColor,
+                                onOpenImage = onOpenImage,
+                            )
+                        }
                     }
 
                     if (message.citations.isNotEmpty() && !message.isStreaming && message.text.isNotBlank()) {
-                        val citationsScroll = rememberScrollState()
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Outlined.Link, contentDescription = null, tint = ViviViolet, modifier = Modifier.size(16.dp))
-                                Text(
-                                    text = stringResource(R.string.msg_citations_title),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = inkColor,
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = scheme.surfaceContainerLow,
+                                border = BorderStroke(0.5.dp, glass.glassBorder),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { sourcesExpanded = !sourcesExpanded }
+                                    .testTag("sources_summary_pill"),
                             ) {
                                 Row(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .horizontalScroll(citationsScroll),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    message.citations.forEachIndexed { idx, citation ->
-                                        CitationChip(
-                                            citation = citation,
-                                            index = idx,
-                                            inkColor = inkColor,
-                                            onClick = {
-                                                if (onOpenCitation != null) onOpenCitation(citation)
-                                                else runCatching { uriHandler.openUri(citation.url) }
-                                            },
-                                        )
+                                    Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+                                        message.citations.take(3).forEachIndexed { idx, cit ->
+                                            val badgeColor = when (idx % 4) {
+                                                0 -> Color(0xFF4285F4)
+                                                1 -> Color(0xFFFFB020)
+                                                2 -> Color(0xFF22C55E)
+                                                else -> ViviViolet
+                                            }
+                                            val initial = cit.domain.ifBlank { cit.title }.firstOrNull()?.uppercaseChar()?.toString() ?: "W"
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .background(badgeColor.copy(alpha = 0.22f), CircleShape),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = initial,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = badgeColor,
+                                                )
+                                            }
+                                        }
                                     }
+                                    Text(
+                                        text = stringResource(R.string.chat_sources_pill_count, message.citations.size),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = inkColor,
+                                    )
+                                    Icon(
+                                        imageVector = if (sourcesExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                                        contentDescription = null,
+                                        tint = inkColor.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(15.dp),
+                                    )
                                 }
-                                if (citationsScroll.maxValue > 0) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = inkColor.copy(alpha = 0.08f),
+                            }
+
+                            AnimatedVisibility(visible = sourcesExpanded) {
+                                val citationsScroll = rememberScrollState()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Row(
                                         modifier = Modifier
-                                            .size(34.dp)
-                                            .minimumInteractiveComponentSize()
-                                            .clip(CircleShape)
-                                            .clickable {
-                                                scope.launch {
-                                                    citationsScroll.animateScrollTo(
-                                                        (citationsScroll.value + 220).coerceAtMost(citationsScroll.maxValue),
-                                                    )
-                                                }
-                                            },
+                                            .weight(1f)
+                                            .horizontalScroll(citationsScroll),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = inkColor, modifier = Modifier.size(18.dp))
+                                        message.citations.forEachIndexed { idx, citation ->
+                                            CitationChip(
+                                                citation = citation,
+                                                index = idx,
+                                                inkColor = inkColor,
+                                                onClick = {
+                                                    if (onOpenCitation != null) onOpenCitation(citation)
+                                                    else runCatching { uriHandler.openUri(citation.url) }
+                                                },
+                                            )
                                         }
                                     }
                                 }
@@ -602,70 +645,72 @@ internal fun AssistantMessageRow(
                     if (showFooter) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            message.turnMetrics?.let { tm ->
-                                if (tm.inputTokens > 0L || tm.outputTokens > 0L) {
-                                    val cachedSuffix = if (tm.cachedTokens > 0L) {
-                                        " · " + stringResource(R.string.chat_turn_cached, tm.cachedTokens)
-                                    } else ""
-                                    val costSuffix = tm.estimatedCostUsd?.takeIf { it > 0.0 }?.let { usd ->
-                                        " · " + stringResource(R.string.chat_turn_cost, ModelPricing.formatUsd(usd))
-                                    }.orEmpty()
-                                    val offPeakSuffix = if (tm.isDeepSeekOffPeak) " · Off-Peak -50%" else ""
-                                    val fallbackSuffix = tm.fallbackModelUsed?.let { " · Fallback: $it" }.orEmpty()
-                                    Text(
-                                        text = stringResource(R.string.chat_turn_tokens, tm.inputTokens, tm.outputTokens) +
-                                            cachedSuffix + costSuffix + offPeakSuffix + fallbackSuffix,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = inkColor.copy(alpha = 0.48f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(bottom = 5.dp),
-                                    )
+                            if (showDeveloperMetrics) {
+                                message.turnMetrics?.let { tm ->
+                                    if (tm.inputTokens > 0L || tm.outputTokens > 0L) {
+                                        val cachedSuffix = if (tm.cachedTokens > 0L) {
+                                            " · " + stringResource(R.string.chat_turn_cached, tm.cachedTokens)
+                                        } else ""
+                                        val costSuffix = tm.estimatedCostUsd?.takeIf { it > 0.0 }?.let { usd ->
+                                            " · " + stringResource(R.string.chat_turn_cost, ModelPricing.formatUsd(usd))
+                                        }.orEmpty()
+                                        val offPeakSuffix = if (tm.isDeepSeekOffPeak) " · Off-Peak -50%" else ""
+                                        val fallbackSuffix = tm.fallbackModelUsed?.let { " · Fallback: $it" }.orEmpty()
+                                        Text(
+                                            text = stringResource(R.string.chat_turn_tokens, tm.inputTokens, tm.outputTokens) +
+                                                cachedSuffix + costSuffix + offPeakSuffix + fallbackSuffix,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = inkColor.copy(alpha = 0.52f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
-                            HorizontalDivider(thickness = 0.5.dp, color = inkColor.copy(alpha = 0.08f))
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Start,
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                ActionPillButton(
-                                    icon = Icons.Outlined.ContentCopy,
-                                    contentDescription = stringResource(R.string.msg_copy),
-                                    inkColor = inkColor,
-                                    onClick = {
-                                        copyPlain(parsed.cleanMarkdown)
-                                        onCopy(parsed.cleanMarkdown)
-                                    },
-                                )
-                                ActionPillButton(
-                                    icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
-                                    contentDescription = stringResource(
-                                        if (isSpeaking) R.string.msg_stop_reading else R.string.msg_read_aloud,
-                                    ),
-                                    inkColor = inkColor,
-                                    active = isSpeaking,
-                                    onClick = { onToggleSpeak(message) },
-                                )
-                                AnimatedSaveAnswerButton(
-                                    saved = message.isSaved,
-                                    onToggle = { onToggleSave(message) },
-                                )
-
-                                if (message.versions.size > 1) {
-                                    VerticalDivider(
-                                        modifier = Modifier
-                                            .padding(horizontal = 4.dp)
-                                            .height(14.dp),
-                                        color = inkColor.copy(alpha = 0.14f),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    ActionPillButton(
+                                        icon = Icons.Outlined.ContentCopy,
+                                        contentDescription = stringResource(R.string.msg_copy),
+                                        inkColor = inkColor,
+                                        onClick = {
+                                            copyPlain(parsed.cleanMarkdown)
+                                            onCopy(parsed.cleanMarkdown)
+                                        },
                                     )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
+                                    ActionPillButton(
+                                        icon = if (isSpeaking) Icons.Outlined.StopCircle else Icons.AutoMirrored.Outlined.VolumeUp,
+                                        contentDescription = stringResource(
+                                            if (isSpeaking) R.string.msg_stop_reading else R.string.msg_read_aloud,
+                                        ),
+                                        inkColor = inkColor,
+                                        active = isSpeaking,
+                                        onClick = { onToggleSpeak(message) },
+                                    )
+                                    AnimatedSaveAnswerButton(
+                                        saved = message.isSaved,
+                                        onToggle = { onToggleSave(message) },
+                                    )
+                                    ActionPillButton(
+                                        icon = Icons.Outlined.Refresh,
+                                        contentDescription = stringResource(R.string.msg_regenerate),
+                                        inkColor = inkColor,
+                                        enabled = !isGenerating,
+                                        onClick = { onRegenerate(message.id) },
+                                    )
+                                }
+
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (message.versions.size > 1) {
                                         ActionPillButton(
                                             icon = Icons.AutoMirrored.Outlined.KeyboardArrowLeft,
                                             contentDescription = stringResource(R.string.msg_prev_version),
@@ -691,65 +736,52 @@ internal fun AssistantMessageRow(
                                             onClick = { onSwitchVersion(message.id, message.activeVersionIndex + 1) },
                                         )
                                     }
-                                }
 
-                                VerticalDivider(
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .height(14.dp),
-                                    color = inkColor.copy(alpha = 0.14f),
-                                )
-
-                                ActionPillButton(
-                                    icon = Icons.Outlined.SmartToy,
-                                    contentDescription = stringResource(R.string.chat_retry_with_title),
-                                    inkColor = inkColor,
-                                    enabled = !isGenerating,
-                                    onClick = { onRetryWithModel(message.id) },
-                                )
-                                ActionPillButton(
-                                    icon = Icons.Outlined.Refresh,
-                                    contentDescription = stringResource(R.string.msg_regenerate),
-                                    inkColor = inkColor,
-                                    enabled = !isGenerating,
-                                    onClick = { onRegenerate(message.id) },
-                                )
-                                Box {
-                                    ActionPillButton(
-                                        icon = Icons.Filled.MoreVert,
-                                        contentDescription = stringResource(R.string.chat_more_options),
-                                        inkColor = inkColor,
-                                        enabled = !isGenerating,
-                                        onClick = { moreActionsOpen = true },
-                                    )
-                                    DropdownMenu(
-                                        expanded = moreActionsOpen,
-                                        onDismissRequest = { moreActionsOpen = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.msg_quote_reply)) },
-                                            leadingIcon = { Icon(Icons.Outlined.FormatQuote, contentDescription = null) },
-                                            onClick = {
-                                                moreActionsOpen = false
-                                                onQuote(parsed.cleanMarkdown.take(160))
-                                            },
+                                    Box {
+                                        ActionPillButton(
+                                            icon = Icons.Filled.MoreVert,
+                                            contentDescription = stringResource(R.string.chat_more_options),
+                                            inkColor = inkColor,
+                                            enabled = !isGenerating,
+                                            onClick = { moreActionsOpen = true },
                                         )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.chat_retry_with_title)) },
-                                            leadingIcon = { Icon(Icons.Outlined.SmartToy, contentDescription = null) },
-                                            onClick = {
-                                                moreActionsOpen = false
-                                                onRetryWithModel(message.id)
-                                            },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text(stringResource(R.string.chat_delete_message), color = scheme.error) },
-                                            leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = scheme.error) },
-                                            onClick = {
-                                                moreActionsOpen = false
-                                                confirmDeleteDialog = true
-                                            },
-                                        )
+                                        DropdownMenu(
+                                            expanded = moreActionsOpen,
+                                            onDismissRequest = { moreActionsOpen = false },
+                                        ) {
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.chat_turn_details_menu)) },
+                                                leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                                                onClick = {
+                                                    moreActionsOpen = false
+                                                    turnDetailsOpen = true
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.msg_quote_reply)) },
+                                                leadingIcon = { Icon(Icons.Outlined.FormatQuote, contentDescription = null) },
+                                                onClick = {
+                                                    moreActionsOpen = false
+                                                    onQuote(parsed.cleanMarkdown.take(160))
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.chat_retry_with_title)) },
+                                                leadingIcon = { Icon(Icons.Outlined.SmartToy, contentDescription = null) },
+                                                onClick = {
+                                                    moreActionsOpen = false
+                                                    onRetryWithModel(message.id)
+                                                },
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text(stringResource(R.string.chat_delete_message), color = scheme.error) },
+                                                leadingIcon = { Icon(Icons.Outlined.DeleteOutline, contentDescription = null, tint = scheme.error) },
+                                                onClick = {
+                                                    moreActionsOpen = false
+                                                    confirmDeleteDialog = true
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -757,6 +789,61 @@ internal fun AssistantMessageRow(
                     }
                 }
             }
+        }
+
+        if (turnDetailsOpen) {
+            val tm = message.turnMetrics
+            AlertDialog(
+                onDismissRequest = { turnDetailsOpen = false },
+                title = { Text(stringResource(R.string.chat_turn_details_title)) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = stringResource(R.string.chat_turn_details_model, message.modelDisplayName.ifBlank { "ViviGPT" }),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = stringResource(
+                                R.string.chat_turn_details_provider,
+                                message.turnMetrics?.provider?.name ?: "—",
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        if (tm != null && (tm.inputTokens > 0L || tm.outputTokens > 0L)) {
+                            Text(
+                                text = stringResource(
+                                    R.string.chat_turn_details_tokens,
+                                    tm.inputTokens,
+                                    tm.outputTokens,
+                                    tm.cachedTokens,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            tm.estimatedCostUsd?.takeIf { it > 0.0 }?.let { usd ->
+                                Text(
+                                    text = stringResource(R.string.chat_turn_details_cost, ModelPricing.formatUsd(usd)),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = ViviCyan,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                            if (tm.isDeepSeekOffPeak) {
+                                Text("Off-Peak -50%", style = MaterialTheme.typography.labelSmall, color = scheme.primary)
+                            }
+                            tm.fallbackModelUsed?.let { fb ->
+                                Text("Fallback: $fb", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { turnDetailsOpen = false }) {
+                        Text(stringResource(R.string.msg_compaction_close))
+                    }
+                },
+            )
         }
 
         if (confirmDeleteDialog) {
@@ -807,9 +894,9 @@ private fun ActionPillButton(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .size(30.dp)
+            .size(36.dp)
             .clip(CircleShape)
-            .background(if (active) ViviViolet.copy(alpha = 0.16f) else Color.Transparent)
+            .background(if (active) ViviViolet.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(enabled = enabled, onClick = onClick),
     ) {
         Icon(
@@ -818,9 +905,9 @@ private fun ActionPillButton(
             tint = when {
                 !enabled -> inkColor.copy(alpha = 0.28f)
                 active -> ViviViolet
-                else -> inkColor.copy(alpha = 0.62f)
+                else -> inkColor.copy(alpha = 0.65f)
             },
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(18.dp),
         )
     }
 }

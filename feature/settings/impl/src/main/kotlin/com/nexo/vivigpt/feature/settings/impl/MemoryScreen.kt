@@ -60,6 +60,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -97,6 +98,7 @@ import kotlinx.coroutines.launch
 fun MemoryScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
+    onOpenSession: (String) -> Unit = {},
 ) {
     BackHandler(onBack = onBack)
 
@@ -173,6 +175,7 @@ fun MemoryScreen(
 
     var noteDraft by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf(MemoryCategory.PREFERENCE) }
+    var filterCategory by remember { mutableStateOf<MemoryCategory?>(null) }
     var showMap by remember { mutableStateOf(false) }
     var showTopicsView by remember { mutableStateOf(false) }
     var memoryPendingDelete by remember { mutableStateOf<MemoryEntry?>(null) }
@@ -184,12 +187,16 @@ fun MemoryScreen(
     val activeMemories = remember(state.memories) {
         state.memories.filter { it.consolidatedInto == null }
     }
+    val filteredMemories = remember(activeMemories, filterCategory) {
+        if (filterCategory == null) activeMemories
+        else activeMemories.filter { it.category == filterCategory }
+    }
     val hasConsolidated = remember(state.memories) {
         state.memories.any { it.consolidatedInto != null }
     }
-    val grouped = remember(activeMemories) {
+    val grouped = remember(filteredMemories) {
         MemoryCategory.entries.mapNotNull { cat ->
-            val entries = activeMemories.filter { it.category == cat }
+            val entries = filteredMemories.filter { it.category == cat }
             if (entries.isEmpty()) null else cat to entries
         }
     }
@@ -414,15 +421,36 @@ fun MemoryScreen(
                         item {
                             val topicsLabel = stringResource(R.string.memory_view_topics)
                             val catLabel = stringResource(R.string.memory_view_categories)
-                            MemoryViewToggleRow(
-                                topicsSelected = showTopicsView,
-                                categoriesLabel = catLabel,
-                                topicsLabel = topicsLabel,
-                                onSelectTopics = { showTopicsView = it },
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                MemoryViewToggleRow(
+                                    topicsSelected = showTopicsView,
+                                    categoriesLabel = catLabel,
+                                    topicsLabel = topicsLabel,
+                                    onSelectTopics = { showTopicsView = it },
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    FilterChip(
+                                        selected = filterCategory == null,
+                                        onClick = { filterCategory = null },
+                                        label = { Text(stringResource(R.string.memory_filter_all)) },
+                                        modifier = Modifier.testTag("memory_filter_all_chip"),
+                                    )
+                                    MemoryCategory.entries.forEach { cat ->
+                                        FilterChip(
+                                            selected = filterCategory == cat,
+                                            onClick = { filterCategory = if (filterCategory == cat) null else cat },
+                                            label = { Text(cat.name) },
+                                            modifier = Modifier.testTag("memory_filter_${cat.name.lowercase()}"),
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (showTopicsView) {
-                            val topicGroups = com.nexo.vivigpt.core.common.MemoryTopicsEngine.groupByTopic(activeMemories)
+                            val topicGroups = com.nexo.vivigpt.core.common.MemoryTopicsEngine.groupByTopic(filteredMemories)
                             topicGroups.forEach { topicGroup ->
                                 item(key = "topic_${topicGroup.topic}") {
                                     ViviGlassCard(shape = RoundedCornerShape(20.dp)) {
@@ -491,6 +519,7 @@ fun MemoryScreen(
                                                     accent = accent,
                                                     onTogglePin = { viewModel.onEvent(SettingsUiEvent.TogglePinMemory(entry.id)) },
                                                     onDelete = { memoryPendingDelete = entry },
+                                                    onOpenSession = onOpenSession,
                                                 )
                                             }
                                         }
@@ -663,6 +692,7 @@ private fun MemoryRowCard(
     accent: Color,
     onTogglePin: () -> Unit,
     onDelete: () -> Unit,
+    onOpenSession: (String) -> Unit = {},
 ) {
     val scheme = MaterialTheme.colorScheme
     ViviGlassCard(shape = RoundedCornerShape(20.dp)) {
@@ -683,8 +713,9 @@ private fun MemoryRowCard(
                     text = entry.content,
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (entry.section.isNotBlank() || entry.useCount > 0 || entry.isSummary) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val sourceId = entry.sourceSessionId?.takeIf { it.isNotBlank() }
+                if (entry.section.isNotBlank() || entry.useCount > 0 || entry.isSummary || sourceId != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (entry.section.isNotBlank()) {
                             Surface(
                                 shape = RoundedCornerShape(50),
@@ -708,6 +739,25 @@ private fun MemoryRowCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = scheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        if (sourceId != null) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = scheme.primaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { onOpenSession(sourceId) }
+                                    .testTag("memory_source_link_${entry.id}"),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.memory_open_source),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = scheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                 )
                             }
                         }

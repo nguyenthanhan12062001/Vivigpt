@@ -36,6 +36,9 @@ interface SettingsRepository {
     suspend fun setGeminiByokEnabled(enabled: Boolean)
     suspend fun setGeminiByokKey(key: String)
     suspend fun setGeminiByokModelId(modelId: String)
+    suspend fun setGeminiDiscoveredModelsJson(json: String)
+    suspend fun setGeminiSearchGroundingEnabled(enabled: Boolean)
+    suspend fun setShowDeveloperMetrics(enabled: Boolean)
     suspend fun setKiloGatewayEnabled(enabled: Boolean)
     suspend fun addCustomEndpoint(endpoint: CustomOpenAiEndpoint)
     suspend fun removeCustomEndpoint(id: String)
@@ -95,11 +98,20 @@ interface ChatRepository {
     suspend fun toggleSaveAnswer(sessionId: String, message: ChatMessage)
     suspend fun deleteMessage(sessionId: String, messageId: String)
     suspend fun searchMessages(query: String): List<ChatSessionSummary>
+    fun observeRichUiStates(messageId: String): Flow<Map<String, String>>
+    suspend fun saveRichUiState(messageId: String, blockId: String, stateJson: String)
+    suspend fun saveSnippet(sessionId: String, snippetId: String, title: String, content: String)
+    suspend fun saveDocChunks(sessionId: String, docName: String, chunks: List<String>)
+    suspend fun searchDocChunks(sessionId: String, query: String, limit: Int = 5): List<Pair<String, String>>
 }
 
 interface MemoryRepository {
     val memories: StateFlow<List<MemoryEntry>>
-    suspend fun addMemory(content: String, category: MemoryCategory = MemoryCategory.FACT): MemoryEntry?
+    suspend fun addMemory(
+        content: String,
+        category: MemoryCategory = MemoryCategory.FACT,
+        sourceSessionId: String? = null,
+    ): MemoryEntry?
     suspend fun togglePin(id: String)
     suspend fun deleteMemory(id: String)
     suspend fun recordMemoryUsage(ids: List<String>)

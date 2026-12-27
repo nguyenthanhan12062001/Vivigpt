@@ -189,10 +189,12 @@ class WebGroundingBridgeImpl(
                 val structuredJsonLd = extractJsonLdSummary(raw)
                 val pageTitle = StructuredPageTextExtractor.extractTitle(raw)
                 val metaDesc = StructuredPageTextExtractor.extractMetaDescription(raw)
+                val ogImage = extractOgImageUrl(raw)
                 val bodyText = StructuredPageTextExtractor.extractReadableText(raw, maxChars = 13_000)
                 buildString {
                     if (pageTitle.isNotBlank()) append("Title: ").append(pageTitle).append('\n')
                     if (metaDesc.isNotBlank()) append("Description: ").append(metaDesc).append('\n')
+                    if (ogImage.isNotBlank()) append("Image: ").append(ogImage).append('\n')
                     if (structuredJsonLd.isNotBlank()) {
                         append("[Structured Metadata]\n").append(structuredJsonLd).append("\n\n")
                     }
@@ -511,7 +513,15 @@ class WebGroundingBridgeImpl(
             arr.mapNotNull { el ->
                 val o = el as? JsonObject ?: return@mapNotNull null
                 val link = o["url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                WebCitation(title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link), url = link, domain = domainOf(link), snippet = stripHtml(o["description"]?.jsonPrimitive?.contentOrNull.orEmpty()))
+                val thumb = o["thumbnail"]?.let { it as? JsonObject }?.get("src")?.jsonPrimitive?.contentOrNull
+                    ?.takeIf { it.startsWith("https://") || it.startsWith("http://") }.orEmpty()
+                WebCitation(
+                    title = o["title"]?.jsonPrimitive?.contentOrNull ?: domainOf(link),
+                    url = link,
+                    domain = domainOf(link),
+                    snippet = stripHtml(o["description"]?.jsonPrimitive?.contentOrNull.orEmpty()),
+                    imageUrl = thumb,
+                )
             }
         }
     }
@@ -670,6 +680,22 @@ class WebGroundingBridgeImpl(
             if (!desc.isNullOrBlank()) pieces += "Summary: ${desc.take(320)}"
         }
         return pieces.joinToString("\n")
+    }
+
+    private fun extractOgImageUrl(html: String): String {
+        val patterns = listOf(
+            Regex("""(?is)<meta[^>]+(?:property|name)=["']og:image(?::secure_url)?["'][^>]+content=["'](https?://[^"']+)["']"""),
+            Regex("""(?is)<meta[^>]+content=["'](https?://[^"']+)["'][^>]+(?:property|name)=["']og:image(?::secure_url)?["']"""),
+            Regex("""(?is)<meta[^>]+(?:property|name)=["']twitter:image["'][^>]+content=["'](https?://[^"']+)["']"""),
+            Regex("""(?is)<meta[^>]+content=["'](https?://[^"']+)["'][^>]+(?:property|name)=["']twitter:image["']"""),
+        )
+        for (regex in patterns) {
+            val rawUrl = regex.find(html)?.groupValues?.getOrNull(1)?.trim() ?: continue
+            if (PublicHttpAddresses.validatePublicHttpUrl(rawUrl).isSuccess) {
+                return rawUrl
+            }
+        }
+        return ""
     }
 
     private fun isCloudflareOrJsWall(raw: String): Boolean {

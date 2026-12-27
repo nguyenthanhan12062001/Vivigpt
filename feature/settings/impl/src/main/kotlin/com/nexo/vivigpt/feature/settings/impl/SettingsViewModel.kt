@@ -19,6 +19,8 @@ import com.nexo.vivigpt.core.model.CustomOpenAiEndpoint
 import com.nexo.vivigpt.core.model.DefaultModelCatalog
 import com.nexo.vivigpt.core.model.FallbackPolicy
 import com.nexo.vivigpt.core.model.FallbackTarget
+import com.nexo.vivigpt.core.model.GeminiDiscoveredModel
+import com.nexo.vivigpt.core.model.GeminiVerificationReport
 import com.nexo.vivigpt.core.model.MemoryCategory
 import com.nexo.vivigpt.core.model.MemoryEntry
 import com.nexo.vivigpt.core.model.ProviderUsageMetric
@@ -27,7 +29,9 @@ import com.nexo.vivigpt.core.model.StatsPeriod
 import com.nexo.vivigpt.core.model.SteeringMode
 import com.nexo.vivigpt.core.model.ThemeMode
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,6 +52,11 @@ data class SettingsUiState(
     val isVerifyingByok: Boolean = false,
     val byokStatusMessage: String? = null,
     val byokStatusIsError: Boolean = false,
+    val byokVerificationReport: GeminiVerificationReport? = null,
+    val discoveredGeminiModels: List<GeminiDiscoveredModel> = emptyList(),
+    val isPingingByok: Boolean = false,
+    val byokPingResult: String? = null,
+    val byokPingIsError: Boolean = false,
     val statsPeriod: StatsPeriod = StatsPeriod.ALL,
     val isFetchingEndpointModels: Boolean = false,
     val fetchedEndpointModels: List<String> = emptyList(),
@@ -67,7 +76,10 @@ sealed interface SettingsUiEvent {
     data class SetGeminiByokEnabled(val enabled: Boolean) : SettingsUiEvent
     data class SaveGeminiByokKey(val key: String) : SettingsUiEvent
     data class VerifyGeminiByokKey(val key: String) : SettingsUiEvent
+    data class PingGeminiByok(val key: String, val modelId: String) : SettingsUiEvent
     data class SetGeminiByokModel(val modelId: String) : SettingsUiEvent
+    data class SetGeminiSearchGrounding(val enabled: Boolean) : SettingsUiEvent
+    data class SetShowDeveloperMetrics(val enabled: Boolean) : SettingsUiEvent
     data class SetKiloGatewayEnabled(val enabled: Boolean) : SettingsUiEvent
     data object RefreshKiloCatalog : SettingsUiEvent
     data class SelectActiveModel(val provider: AiProviderKind, val modelId: String) : SettingsUiEvent
@@ -132,6 +144,7 @@ class SettingsViewModel(
 
     private val _effects = Channel<SettingsEffect>(Channel.BUFFERED)
     val effects: Flow<SettingsEffect> = _effects.receiveAsFlow()
+    private var saveByokKeyJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -152,6 +165,7 @@ class SettingsViewModel(
                         usageMetrics = metrics,
                         statsPeriod = _statsPeriod.value,
                         kiloCatalogModels = SettingsJsonCodecs.decodeKiloCatalog(settings.kiloCatalogJson),
+                        discoveredGeminiModels = SettingsJsonCodecs.decodeGeminiDiscoveredModels(settings.geminiDiscoveredModelsJson),
                         fallbackPolicy = SettingsJsonCodecs.decodeFallbackPolicy(settings.fallbackPolicyJson),
                     )
                 }
@@ -175,19 +189,32 @@ class SettingsViewModel(
             is SettingsUiEvent.SetGeminiByokEnabled -> viewModelScope.launch {
                 settingsRepository.setGeminiByokEnabled(event.enabled)
             }
-            is SettingsUiEvent.SaveGeminiByokKey -> viewModelScope.launch {
-                settingsRepository.setGeminiByokKey(event.key.trim())
+            is SettingsUiEvent.SaveGeminiByokKey -> {
+                saveByokKeyJob?.cancel()
+                saveByokKeyJob = viewModelScope.launch {
+                    delay(350L)
+                    settingsRepository.setGeminiByokKey(event.key.trim())
+                }
                 _uiState.update { it.copy(byokStatusMessage = null, byokStatusIsError = false) }
             }
             is SettingsUiEvent.VerifyGeminiByokKey -> verifyKey(event.key.trim())
+            is SettingsUiEvent.PingGeminiByok -> pingByok(event.key.trim(), event.modelId.trim())
             is SettingsUiEvent.SetGeminiByokModel -> viewModelScope.launch {
-                settingsRepository.setGeminiByokModelId(event.modelId)
+                val clean = event.modelId.trim().removePrefix("models/")
+                if (clean.isEmpty()) return@launch
+                settingsRepository.setGeminiByokModelId(clean)
                 val cur = _uiState.value.settings
                 if (cur.activeProvider == AiProviderKind.GEMINI_BYOK ||
                     (!firebaseBuildEnabled && cur.geminiByokKey.isNotBlank())
                 ) {
-                    settingsRepository.setActiveModel(AiProviderKind.GEMINI_BYOK, event.modelId)
+                    settingsRepository.setActiveModel(AiProviderKind.GEMINI_BYOK, clean)
                 }
+            }
+            is SettingsUiEvent.SetGeminiSearchGrounding -> viewModelScope.launch {
+                settingsRepository.setGeminiSearchGroundingEnabled(event.enabled)
+            }
+            is SettingsUiEvent.SetShowDeveloperMetrics -> viewModelScope.launch {
+                settingsRepository.setShowDeveloperMetrics(event.enabled)
             }
             is SettingsUiEvent.SetKiloGatewayEnabled -> viewModelScope.launch {
                 settingsRepository.setKiloGatewayEnabled(event.enabled)
@@ -369,23 +396,48 @@ class SettingsViewModel(
 
     private fun verifyKey(key: String) {
         if (key.isEmpty()) {
-            _uiState.update { it.copy(byokStatusIsError = true, byokStatusMessage = "API key is empty") }
+            _uiState.update {
+                it.copy(
+                    byokStatusIsError = true,
+                    byokStatusMessage = "API key is empty",
+                    byokVerificationReport = null,
+                )
+            }
             return
         }
+        saveByokKeyJob?.cancel()
         viewModelScope.launch {
-            _uiState.update { it.copy(isVerifyingByok = true, byokStatusMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isVerifyingByok = true,
+                    byokStatusMessage = null,
+                    byokVerificationReport = null,
+                )
+            }
             settingsRepository.setGeminiByokKey(key)
             val curSettings = _uiState.value.settings
             if (!firebaseBuildEnabled && curSettings.activeProvider == AiProviderKind.GEMINI_FREE_FIREBASE) {
                 settingsRepository.setActiveModel(AiProviderKind.GEMINI_BYOK, curSettings.geminiByokModelId)
             }
-            val result = aiGateway.verifyGeminiByokKey(key)
-            result.onSuccess { modelCount ->
+            val result = aiGateway.verifyGeminiByokDetailed(key, curSettings.geminiByokModelId)
+            result.onSuccess { report ->
+                if (report.discoveredModels.isNotEmpty()) {
+                    settingsRepository.setGeminiDiscoveredModelsJson(
+                        SettingsJsonCodecs.encodeGeminiDiscoveredModels(report.discoveredModels),
+                    )
+                }
+                val hasValid = report.validKeyCount > 0
+                val summary = if (hasValid) {
+                    "${report.validKeyCount}/${report.totalKeyCount} keys OK · ${report.modelCount} models"
+                } else {
+                    report.keyResults.firstOrNull()?.message?.ifBlank { "All API keys failed" } ?: "Verification failed"
+                }
                 _uiState.update {
                     it.copy(
                         isVerifyingByok = false,
-                        byokStatusIsError = false,
-                        byokStatusMessage = "OK ($modelCount models)",
+                        byokStatusIsError = !hasValid,
+                        byokStatusMessage = summary,
+                        byokVerificationReport = report,
                     )
                 }
             }.onFailure { err ->
@@ -394,9 +446,40 @@ class SettingsViewModel(
                         isVerifyingByok = false,
                         byokStatusIsError = true,
                         byokStatusMessage = err.message ?: "Verification error",
+                        byokVerificationReport = null,
                     )
                 }
             }
+        }
+    }
+
+    private fun pingByok(key: String, modelId: String) {
+        if (key.isEmpty()) {
+            _uiState.update { it.copy(byokPingIsError = true, byokPingResult = "API key is empty") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(isPingingByok = true, byokPingResult = null) }
+            settingsRepository.setGeminiByokKey(key)
+            aiGateway.pingGeminiByok(key, modelId)
+                .onSuccess { info ->
+                    _uiState.update {
+                        it.copy(
+                            isPingingByok = false,
+                            byokPingIsError = false,
+                            byokPingResult = info,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isPingingByok = false,
+                            byokPingIsError = true,
+                            byokPingResult = err.message ?: "Ping failed",
+                        )
+                    }
+                }
         }
     }
 

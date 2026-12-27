@@ -64,6 +64,7 @@ data class ReminderRecord(
     val enabled: Boolean = true,
     val sessionId: String? = null,
     val createdAtMs: Long = 0L,
+    val aiPrompt: String = "",
 )
 
 @Serializable
@@ -112,7 +113,10 @@ data class AppSettingsState(
     val firebaseFreeEnabled: Boolean = true,
     val geminiByokEnabled: Boolean = true,
     val geminiByokKey: String = "",
-    val geminiByokModelId: String = "gemini-4-hydrogen",
+    val geminiByokModelId: String = "gemini-2.5-flash",
+    val geminiDiscoveredModelsJson: String = "[]",
+    val geminiSearchGroundingEnabled: Boolean = false,
+    val showDeveloperMetrics: Boolean = false,
     val kiloGatewayEnabled: Boolean = true,
     val customEndpoints: List<CustomOpenAiEndpoint> = emptyList(),
     val activeProvider: AiProviderKind = AiProviderKind.GEMINI_FREE_FIREBASE,
@@ -232,6 +236,7 @@ data class MemoryEntry(
     val consolidatedInto: String? = null,
     val isSummary: Boolean = false,
     val section: String = "",
+    val sourceSessionId: String? = null,
 )
 
 @Serializable

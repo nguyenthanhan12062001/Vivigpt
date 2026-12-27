@@ -11,10 +11,13 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
@@ -44,6 +47,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -98,30 +102,40 @@ fun ChatScreen(
     var voiceAmplitude by remember { mutableFloatStateOf(0f) }
     var pendingVoiceLocked by remember { mutableStateOf(true) }
 
+    val currentRealtimeVoice by rememberUpdatedState(state.realtimeVoice)
+    var wasRealtimeOpen by remember { mutableStateOf(false) }
+
     val groqRecorder = rememberGroqAudioRecorder(context = context)
     val speechReader = rememberViviSpeechReader(context = context) {
         viewModel.onEvent(ChatUiEvent.SetSpeakingMessage(null))
+        if (currentRealtimeVoice.isOpen && currentRealtimeVoice.phase == RealtimeVoicePhase.SPEAKING) {
+            viewModel.onEvent(ChatUiEvent.InterruptRealtimeVoiceTts)
+        }
     }
     val voiceBridge = rememberViviVoiceBridge(
         context = context,
-        onTranscript = { viewModel.onEvent(ChatUiEvent.ComposerTextChanged(it)) },
-        onActiveChange = { active -> viewModel.onEvent(ChatUiEvent.SetVoiceListening(active, locked = active)) },
+        onTranscript = { text ->
+            if (currentRealtimeVoice.isOpen) {
+                viewModel.onEvent(ChatUiEvent.UpdateRealtimeVoiceTranscript(text, isFinal = false))
+            } else {
+                viewModel.onEvent(ChatUiEvent.ComposerTextChanged(text))
+            }
+        },
+        onActiveChange = { active ->
+            if (!currentRealtimeVoice.isOpen) {
+                viewModel.onEvent(ChatUiEvent.SetVoiceListening(active, locked = active))
+            }
+        },
         onUnavailable = {
             scope.launch { snackbarHostState.showSnackbar(speechUnavailableText) }
         },
-        onRmsNormalized = { rms -> voiceAmplitude = rms },
-    )
-
-    LaunchedEffect(state.isListeningVoice, state.settings.voiceEngine) {
-        if (!state.isListeningVoice) {
-            voiceAmplitude = 0f
-        } else if (state.settings.voiceEngine == VoiceEngine.GROQ_WHISPER) {
-            while (state.isListeningVoice) {
-                voiceAmplitude = groqRecorder.amplitudeNormalized()
-                kotlinx.coroutines.delay(75L)
+        onRmsNormalized = { rms ->
+            voiceAmplitude = rms
+            if (currentRealtimeVoice.isOpen) {
+                viewModel.onEvent(ChatUiEvent.UpdateRealtimeVoiceAmplitude(rms))
             }
-        }
-    }
+        },
+    )
 
     fun startVoiceCapture(locked: Boolean) {
         if (state.settings.voiceEngine == VoiceEngine.GROQ_WHISPER) {
@@ -142,8 +156,72 @@ fun ChatScreen(
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) startVoiceCapture(locked = pendingVoiceLocked)
-        else scope.launch { snackbarHostState.showSnackbar(micDeniedText) }
+        if (granted) {
+            if (currentRealtimeVoice.isOpen) {
+                if (currentRealtimeVoice.phase == RealtimeVoicePhase.LISTENING && !currentRealtimeVoice.isMuted) {
+                    voiceBridge.begin()
+                }
+            } else {
+                startVoiceCapture(locked = pendingVoiceLocked)
+            }
+        } else {
+            if (currentRealtimeVoice.isOpen) {
+                viewModel.onEvent(ChatUiEvent.SetRealtimeVoiceOpen(false))
+            }
+            scope.launch { snackbarHostState.showSnackbar(micDeniedText) }
+        }
+    }
+
+    LaunchedEffect(
+        state.realtimeVoice.isOpen,
+        state.realtimeVoice.phase,
+        state.realtimeVoice.isMuted,
+    ) {
+        val rt = state.realtimeVoice
+        if (rt.isOpen) {
+            wasRealtimeOpen = true
+            if (rt.phase == RealtimeVoicePhase.LISTENING && !rt.isMuted) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    voiceBridge.begin()
+                } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            } else {
+                voiceBridge.halt()
+            }
+        } else if (wasRealtimeOpen) {
+            wasRealtimeOpen = false
+            voiceBridge.halt()
+            speechReader.stop()
+        }
+    }
+
+    LaunchedEffect(
+        state.realtimeVoice.isOpen,
+        state.realtimeVoice.phase,
+        state.realtimeVoice.liveTranscript,
+    ) {
+        val rt = state.realtimeVoice
+        if (rt.isOpen && rt.phase == RealtimeVoicePhase.LISTENING && rt.liveTranscript.isNotBlank()) {
+            kotlinx.coroutines.delay(1350L)
+            voiceBridge.halt()
+            viewModel.onEvent(ChatUiEvent.SendRealtimeVoiceTurn(rt.liveTranscript))
+        }
+    }
+
+    LaunchedEffect(state.isListeningVoice, state.settings.voiceEngine) {
+        if (!state.isListeningVoice) {
+            voiceAmplitude = 0f
+        } else if (state.settings.voiceEngine == VoiceEngine.GROQ_WHISPER) {
+            while (state.isListeningVoice) {
+                voiceAmplitude = groqRecorder.amplitudeNormalized()
+                kotlinx.coroutines.delay(75L)
+            }
+        }
     }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -313,6 +391,11 @@ fun ChatScreen(
         }
     }
 
+    val isScrolled by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 12 }
+    }
+    var isWideCanvasPane by remember { mutableStateOf(false) }
+
     ViviAmbientBackground {
         Scaffold(
             containerColor = Color.Transparent,
@@ -322,6 +405,7 @@ fun ChatScreen(
                 Column(modifier = Modifier.fillMaxWidth()) {
                     ViviChatHeader(
                         state = state,
+                        isScrolled = isScrolled,
                         onOpenDrawer = onOpenDrawer,
                         onEvent = viewModel::onEvent,
                     )
@@ -375,131 +459,165 @@ fun ChatScreen(
                 }
             },
         ) { innerPadding ->
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
-                contentAlignment = Alignment.TopCenter,
             ) {
-                if (state.messages.isEmpty()) {
-                    ViviChatEmptyState(
-                        state = state,
-                        onEvent = viewModel::onEvent,
-                        onNavigateToProviders = onNavigateToProviders,
-                    )
-                } else {
-                    val lastAssistantId = remember(state.messages) {
-                        state.messages.lastOrNull { it.role != MessageRole.USER }?.id
-                    }
-                    LazyColumn(
-                        state = listState,
+                val widePane = maxWidth >= 840.dp && state.canvas.isOpen
+                LaunchedEffect(widePane) { isWideCanvasPane = widePane }
+
+                Row(modifier = Modifier.fillMaxSize()) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 820.dp)
-                            .nestedScroll(userScrollDetector)
-                            .testTag("chat_messages_list"),
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                            .then(if (widePane) Modifier.weight(0.54f).fillMaxHeight() else Modifier.fillMaxSize()),
+                        contentAlignment = Alignment.TopCenter,
                     ) {
-                        items(items = state.messages, key = { it.id }) { msg ->
-                            val highlighted = findNeedle.isNotEmpty() && msg.text.contains(findNeedle, ignoreCase = true)
-                            if (msg.role == MessageRole.USER) {
-                                UserMessageRow(
-                                    message = msg,
-                                    highlighted = highlighted,
-                                    findQuery = findNeedle,
-                                    onLongPress = { selectedUserMessage = msg },
-                                    onOpenImage = { path, name -> viewingImage = path to name },
-                                    onUndoMemoryReceipt = { msgId, memId ->
-                                        viewModel.onEvent(ChatUiEvent.UndoMemoryReceipt(msgId, memId))
-                                    },
-                                )
-                            } else {
-                                AssistantMessageRow(
-                                    message = msg,
-                                    highlighted = highlighted,
-                                    isLatestAssistant = msg.id == lastAssistantId,
-                                    isSpeaking = state.speakingMessageId == msg.id,
-                                    isGenerating = state.isGenerating,
-                                    findQuery = findNeedle,
-                                    liveActivitySteps = if (msg.isStreaming) state.turnActivitySteps else emptyList(),
-                                    activeTurnStartedAtMs = state.activeTurnStartedAtMs,
-                                    onCopy = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
-                                    onCopyTsv = { scope.launch { snackbarHostState.showSnackbar(tsvCopiedText) } },
-                                    onToggleSpeak = { target ->
-                                        if (state.speakingMessageId == target.id) {
-                                            speechReader.stop()
-                                        } else {
-                                            viewModel.onEvent(ChatUiEvent.SetSpeakingMessage(target.id))
-                                            speechReader.read(
-                                                target.id,
-                                                com.nexo.vivigpt.core.common.stripFollowUpsBlock(target.text),
-                                                state.settings.ttsRate,
-                                            )
-                                        }
-                                    },
-                                    onToggleSave = { target ->
-                                        viewModel.onEvent(ChatUiEvent.ToggleSaveAnswer(target))
-                                        if (!target.isSaved) scope.launch { snackbarHostState.showSnackbar(savedText) }
-                                    },
-                                    onRegenerate = { id -> viewModel.onEvent(ChatUiEvent.RegenerateMessage(id)) },
-                                    onRetryWithModel = { id -> viewModel.onEvent(ChatUiEvent.OpenRetryWithModel(id)) },
-                                    onDeleteMessage = { id -> viewModel.onEvent(ChatUiEvent.DeleteMessage(id)) },
-                                    onSwitchVersion = { id, idx -> viewModel.onEvent(ChatUiEvent.SwitchAnswerVersion(id, idx)) },
-                                    onDigDeeper = { id ->
-                                        viewModel.onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
-                                        viewModel.onEvent(ChatUiEvent.RegenerateMessage(id))
-                                    },
-                                    onQuote = { snippet -> viewModel.onEvent(ChatUiEvent.SetQuoteSnippet(snippet)) },
-                                    onSendFollowUp = { prompt -> viewModel.onEvent(ChatUiEvent.SendMessage(overrideText = prompt)) },
-                                    onOpenUrl = { url ->
-                                        val domain = url.substringAfter("://", url).substringBefore('/')
-                                        viewModel.onEvent(
-                                            ChatUiEvent.SetPreviewCitation(
-                                                WebCitation(title = domain, url = url, domain = domain),
-                                            ),
+                        if (state.messages.isEmpty()) {
+                            ViviChatEmptyState(
+                                state = state,
+                                onEvent = viewModel::onEvent,
+                                onNavigateToProviders = onNavigateToProviders,
+                            )
+                        } else {
+                            val lastAssistantId = remember(state.messages) {
+                                state.messages.lastOrNull { it.role != MessageRole.USER }?.id
+                            }
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .widthIn(max = 760.dp)
+                                    .nestedScroll(userScrollDetector)
+                                    .testTag("chat_messages_list"),
+                                contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                items(items = state.messages, key = { it.id }) { msg ->
+                                    val highlighted = findNeedle.isNotEmpty() && msg.text.contains(findNeedle, ignoreCase = true)
+                                    if (msg.role == MessageRole.USER) {
+                                        UserMessageRow(
+                                            message = msg,
+                                            highlighted = highlighted,
+                                            findQuery = findNeedle,
+                                            onLongPress = { selectedUserMessage = msg },
+                                            onOpenImage = { path, name -> viewingImage = path to name },
+                                            onUndoMemoryReceipt = { msgId, memId ->
+                                                viewModel.onEvent(ChatUiEvent.UndoMemoryReceipt(msgId, memId))
+                                            },
                                         )
-                                    },
-                                    onOpenCitation = { citation -> viewModel.onEvent(ChatUiEvent.SetPreviewCitation(citation)) },
-                                )
+                                    } else {
+                                        AssistantMessageRow(
+                                            message = msg,
+                                            highlighted = highlighted,
+                                            isLatestAssistant = msg.id == lastAssistantId,
+                                            isSpeaking = state.speakingMessageId == msg.id,
+                                            isGenerating = state.isGenerating,
+                                            showDeveloperMetrics = state.settings.showDeveloperMetrics,
+                                            findQuery = findNeedle,
+                                            liveActivitySteps = if (msg.isStreaming) state.turnActivitySteps else emptyList(),
+                                            activeTurnStartedAtMs = state.activeTurnStartedAtMs,
+                                            onCopy = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
+                                            onCopyTsv = { scope.launch { snackbarHostState.showSnackbar(tsvCopiedText) } },
+                                            onToggleSpeak = { target ->
+                                                if (state.speakingMessageId == target.id) {
+                                                    speechReader.stop()
+                                                } else {
+                                                    viewModel.onEvent(ChatUiEvent.SetSpeakingMessage(target.id))
+                                                    speechReader.read(
+                                                        target.id,
+                                                        com.nexo.vivigpt.core.common.stripFollowUpsBlock(target.text),
+                                                        state.settings.ttsRate,
+                                                    )
+                                                }
+                                            },
+                                            onToggleSave = { target ->
+                                                viewModel.onEvent(ChatUiEvent.ToggleSaveAnswer(target))
+                                                if (!target.isSaved) scope.launch { snackbarHostState.showSnackbar(savedText) }
+                                            },
+                                            onRegenerate = { id -> viewModel.onEvent(ChatUiEvent.RegenerateMessage(id)) },
+                                            onRetryWithModel = { id -> viewModel.onEvent(ChatUiEvent.OpenRetryWithModel(id)) },
+                                            onDeleteMessage = { id -> viewModel.onEvent(ChatUiEvent.DeleteMessage(id)) },
+                                            onSwitchVersion = { id, idx -> viewModel.onEvent(ChatUiEvent.SwitchAnswerVersion(id, idx)) },
+                                            onDigDeeper = { id ->
+                                                viewModel.onEvent(ChatUiEvent.SetSearchDepth(SearchDepth.DEEP))
+                                                viewModel.onEvent(ChatUiEvent.RegenerateMessage(id))
+                                            },
+                                            onQuote = { snippet -> viewModel.onEvent(ChatUiEvent.SetQuoteSnippet(snippet)) },
+                                            onSendFollowUp = { prompt -> viewModel.onEvent(ChatUiEvent.SendMessage(overrideText = prompt)) },
+                                            onOpenUrl = { url ->
+                                                val domain = url.substringAfter("://", url).substringBefore('/')
+                                                viewModel.onEvent(
+                                                    ChatUiEvent.SetPreviewCitation(
+                                                        WebCitation(title = domain, url = url, domain = domain),
+                                                    ),
+                                                )
+                                            },
+                                            onOpenCitation = { citation -> viewModel.onEvent(ChatUiEvent.SetPreviewCitation(citation)) },
+                                            initialRichStateJson = state.richUiStatesByMessage[msg.id]?.get("__message__"),
+                                            onSaveRichUiState = { msgId, json ->
+                                                viewModel.onEvent(ChatUiEvent.SaveRichUiState(msgId, json))
+                                            },
+                                            onPinBlock = { title, md ->
+                                                viewModel.onEvent(ChatUiEvent.PinBlock(title, md))
+                                            },
+                                            onOpenCanvas = { lang, src ->
+                                                viewModel.onEvent(ChatUiEvent.OpenCanvas(lang, src))
+                                            },
+                                            onOpenImage = { path, name -> viewingImage = path to name },
+                                        )
+                                    }
+                                }
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = showJumpToBottom,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(end = 16.dp, bottom = 12.dp),
+                            ) {
+                                Box {
+                                    SmallFloatingActionButton(
+                                        onClick = {
+                                            autoFollowBottom = true
+                                            scope.launch { listState.animateScrollToItem(state.messages.lastIndex) }
+                                        },
+                                        shape = CircleShape,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .testTag("jump_to_bottom_button"),
+                                    ) {
+                                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.nav_recent))
+                                    }
+                                    if (state.isGenerating && !autoFollowBottom) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .align(Alignment.TopEnd)
+                                                .padding(1.dp)
+                                                .background(MaterialTheme.colorScheme.primary, CircleShape),
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
 
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showJumpToBottom,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 12.dp),
-                    ) {
-                        Box {
-                            SmallFloatingActionButton(
-                                onClick = {
-                                    autoFollowBottom = true
-                                    scope.launch { listState.animateScrollToItem(state.messages.lastIndex) }
-                                },
-                                shape = CircleShape,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("jump_to_bottom_button"),
-                            ) {
-                                Icon(Icons.Filled.KeyboardArrowDown, contentDescription = stringResource(R.string.nav_recent))
-                            }
-                            if (state.isGenerating && !autoFollowBottom) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .align(Alignment.TopEnd)
-                                        .padding(1.dp)
-                                        .background(MaterialTheme.colorScheme.primary, CircleShape),
-                                )
-                            }
-                        }
+                    if (widePane) {
+                        CanvasWorkspacePane(
+                            canvas = state.canvas,
+                            onEvent = viewModel::onEvent,
+                            onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
+                            modifier = Modifier
+                                .weight(0.46f)
+                                .fillMaxHeight()
+                                .padding(start = 6.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        )
                     }
                 }
             }
@@ -619,6 +737,54 @@ fun ChatScreen(
                 viewModel.onEvent(ChatUiEvent.SendMessage(overrideText = "/autocompact $tokens"))
             },
             onDismiss = { viewModel.onEvent(ChatUiEvent.ToggleContextDialog(false)) },
+        )
+    }
+
+    if (state.canvas.isOpen && !isWideCanvasPane) {
+        CanvasWorkspaceSheet(
+            canvas = state.canvas,
+            onEvent = viewModel::onEvent,
+            onCopied = { scope.launch { snackbarHostState.showSnackbar(copiedText) } },
+        )
+    }
+
+    if (state.arena.isOpen) {
+        ChatArenaSheet(
+            state = state,
+            onEvent = viewModel::onEvent,
+        )
+    }
+
+    state.researchPlan?.let { plan ->
+        ResearchPlanDialog(
+            plan = plan,
+            onEvent = viewModel::onEvent,
+        )
+    }
+
+    if (state.isBranchTreeOpen) {
+        BranchTreeSheet(
+            state = state,
+            onEvent = viewModel::onEvent,
+        )
+    }
+
+    if (state.realtimeVoice.isOpen) {
+        RealtimeVoiceOverlay(
+            voiceState = state.realtimeVoice,
+            onInterruptOrToggleMute = {
+                if (state.realtimeVoice.phase == RealtimeVoicePhase.SPEAKING) {
+                    speechReader.stop()
+                    viewModel.onEvent(ChatUiEvent.InterruptRealtimeVoiceTts)
+                } else {
+                    viewModel.onEvent(ChatUiEvent.ToggleRealtimeVoiceMute)
+                }
+            },
+            onEndSession = {
+                voiceBridge.halt()
+                speechReader.stop()
+                viewModel.onEvent(ChatUiEvent.SetRealtimeVoiceOpen(false))
+            },
         )
     }
 }

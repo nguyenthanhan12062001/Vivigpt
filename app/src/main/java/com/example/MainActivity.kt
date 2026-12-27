@@ -77,7 +77,13 @@ import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
+    private data class ReminderPromptPayload(
+        val prompt: String,
+        val reminderText: String,
+    )
+
     private val sharedPayloadFlow = MutableStateFlow<SharedPayload?>(null)
+    private val reminderPromptFlow = MutableStateFlow<ReminderPromptPayload?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,6 +104,7 @@ class MainActivity : AppCompatActivity() {
                 initialValue = emptyList(),
             )
             val pendingSharedPayload by sharedPayloadFlow.collectAsStateWithLifecycle()
+            val pendingReminderPrompt by reminderPromptFlow.collectAsStateWithLifecycle()
 
             val chatViewModel: ChatViewModel = viewModel(
                 factory = ChatViewModel.factory(
@@ -289,6 +296,18 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
 
+                    LaunchedEffect(pendingReminderPrompt) {
+                        val payload = pendingReminderPrompt ?: return@LaunchedEffect
+                        reminderPromptFlow.value = null
+                        chatViewModel.onEvent(
+                            ChatUiEvent.RunScheduledReminderPrompt(
+                                prompt = payload.prompt,
+                                reminderText = payload.reminderText,
+                            ),
+                        )
+                        navController.popBackStack<ChatRoute>(inclusive = false)
+                    }
+
                     pendingSharedPayload?.let { payload ->
                         ShareToChatSheet(
                             payload = payload,
@@ -334,6 +353,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun captureSharedContent(intent: Intent?) {
+        val aiPrompt = intent?.getStringExtra(
+            com.nexo.vivigpt.core.data.ViviReminderScheduler.EXTRA_REMINDER_AI_PROMPT,
+        )?.trim().orEmpty()
+        if (aiPrompt.isNotEmpty()) {
+            val reminderText = intent?.getStringExtra(
+                com.nexo.vivigpt.core.data.ViviReminderScheduler.EXTRA_REMINDER_TEXT,
+            )?.trim().orEmpty()
+            reminderPromptFlow.value = ReminderPromptPayload(prompt = aiPrompt, reminderText = reminderText)
+        }
         val action = intent?.action ?: return
         if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
         val mimeType = intent.type.orEmpty()

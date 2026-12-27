@@ -5,35 +5,35 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 // Core brand signature shared across Light & Dark
-val ViviIndigo = Color(0xFF5B4EF5)
+val ViviIndigo = Color(0xFF6366F1)
 val ViviViolet = Color(0xFF7B61FF)
 val ViviCyan = Color(0xFF22B8CF)
 val ViviSkyBlue = Color(0xFF38BDF8)
 
-// Dark Obsidian & Neo-Glass tokens
-val DarkCanvas = Color(0xFF0A0B18)
-val DarkSurface = Color(0xFF111328)
-val DarkSurfaceContainer = Color(0xFF161936)
-val DarkSurfaceContainerHigh = Color(0xFF1D2147)
-val DarkGlassSurface = Color(0xCC161936)
-val DarkGlassBorder = Color(0x4D7B61FF)
-val DarkUserBubble = Color(0xFFBDB5FF)
-val DarkUserBubbleInk = Color(0xFF13152A)
-val DarkAssistantCard = Color(0xEB151835)
+// Dark Obsidian & Editorial Canvas tokens
+val DarkCanvas = Color(0xFF0B0D17)
+val DarkSurface = Color(0xFF101322)
+val DarkSurfaceContainer = Color(0xFF14172A)
+val DarkSurfaceContainerHigh = Color(0xFF1A1E36)
+val DarkGlassSurface = Color(0xCC14172A)
+val DarkGlassBorder = Color(0x1FFFFFFF)
+val DarkUserBubble = Color(0xFF262A4A)
+val DarkUserBubbleInk = Color(0xFFF2F4FF)
+val DarkAssistantCard = Color.Transparent
 val DarkAssistantCardInk = Color(0xFFF3F5FF)
 val DarkTextPrimary = Color(0xFFF3F5FF)
 val DarkTextSecondary = Color(0xFFA7B0D6)
 
-// Light Alabaster & Cool Pearl Neo-Glass tokens
-val LightCanvas = Color(0xFFF6F7FC)
+// Light Alabaster & Cool Pearl tokens
+val LightCanvas = Color(0xFFF7F8FC)
 val LightSurface = Color(0xFFFFFFFF)
 val LightSurfaceContainer = Color(0xFFEEF0FA)
-val LightSurfaceContainerHigh = Color(0xFFE4E7F7)
+val LightSurfaceContainerHigh = Color(0xFFE5E8F5)
 val LightGlassSurface = Color(0xD9FFFFFF)
-val LightGlassBorder = Color(0xFFDCE0F3)
-val LightUserBubble = Color(0xFFE6E2FF)
-val LightUserBubbleInk = Color(0xFF16182C)
-val LightAssistantCard = Color(0xF5FFFFFF)
+val LightGlassBorder = Color(0x1A141628)
+val LightUserBubble = Color(0xFFEEF0FA)
+val LightUserBubbleInk = Color(0xFF141628)
+val LightAssistantCard = Color.Transparent
 val LightAssistantCardInk = Color(0xFF141628)
 val LightTextPrimary = Color(0xFF141628)
 val LightTextSecondary = Color(0xFF5A6185)
@@ -66,16 +66,16 @@ val DarkGlassTokens = ViviGlassTokens(
     isDark = true,
     glassEnabled = true,
     canvasBackground = DarkCanvas,
-    ambientGlowStart = Color(0x555B4EF5),
-    ambientGlowEnd = Color(0x4422B8CF),
-    glassSurface = Color(0xBF151835),
-    glassSurfaceElevated = Color(0xD91B1F42),
-    glassBorder = Color(0x44818CF8),
+    ambientGlowStart = Color(0x1E6366F1),
+    ambientGlowEnd = Color(0x1822B8CF),
+    glassSurface = Color(0xCC14172A),
+    glassSurfaceElevated = Color(0xE6181C33),
+    glassBorder = DarkGlassBorder,
     userBubbleContainer = DarkUserBubble,
     userBubbleContent = DarkUserBubbleInk,
     assistantCardContainer = DarkAssistantCard,
     assistantCardContent = DarkAssistantCardInk,
-    tableHeaderContainer = Color(0xFF232752),
+    tableHeaderContainer = Color(0xFF1F2442),
     success = ViviSuccess,
     warning = ViviWarning,
 )
@@ -84,10 +84,10 @@ val LightGlassTokens = ViviGlassTokens(
     isDark = false,
     glassEnabled = true,
     canvasBackground = LightCanvas,
-    ambientGlowStart = Color(0x337B61FF),
-    ambientGlowEnd = Color(0x2E22B8CF),
+    ambientGlowStart = Color(0x147B61FF),
+    ambientGlowEnd = Color(0x1222B8CF),
     glassSurface = Color(0xD9FFFFFF),
-    glassSurfaceElevated = Color(0xF2FFFFFF),
+    glassSurfaceElevated = Color(0xF5FFFFFF),
     glassBorder = LightGlassBorder,
     userBubbleContainer = LightUserBubble,
     userBubbleContent = LightUserBubbleInk,

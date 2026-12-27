@@ -60,7 +60,7 @@ fun ViviAmbientBackground(
                 radius = w * 0.68f,
             )
 
-            val waveAlpha = if (glass.isDark) 0.14f else 0.10f
+            val waveAlpha = if (glass.isDark) 0.08f else 0.05f
             val topWave = Path().apply {
                 moveTo(0f, 0f)
                 lineTo(w * 0.58f, 0f)

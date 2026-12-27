@@ -132,6 +132,13 @@ fun AppearanceAndLanguageScreen(
                                     testTag = "glass_mode_switch",
                                     onChange = { viewModel.onEvent(SettingsUiEvent.SetGlassEnabled(it)) },
                                 )
+                                SwitchOptionRow(
+                                    title = stringResource(R.string.appearance_dev_metrics),
+                                    subtitle = stringResource(R.string.appearance_dev_metrics_sub),
+                                    checked = settings.showDeveloperMetrics,
+                                    testTag = "dev_metrics_switch",
+                                    onChange = { viewModel.onEvent(SettingsUiEvent.SetShowDeveloperMetrics(it)) },
+                                )
                             }
                         }
                     }

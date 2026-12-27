@@ -2,8 +2,10 @@ package com.nexo.vivigpt.core.data
 
 import android.content.Context
 import com.nexo.vivigpt.core.common.MemoryPolicy
+import com.nexo.vivigpt.core.data.db.DocChunkEntity
 import com.nexo.vivigpt.core.data.db.MemoryEntity
 import com.nexo.vivigpt.core.data.db.MessageEntity
+import com.nexo.vivigpt.core.data.db.RichUiStateEntity
 import com.nexo.vivigpt.core.data.db.SavedAnswerEntity
 import com.nexo.vivigpt.core.data.db.SessionEntity
 import com.nexo.vivigpt.core.data.db.SessionTodoEntity
@@ -281,6 +283,77 @@ class RoomChatRepository(
         }
     }
 
+    override fun observeRichUiStates(messageId: String): Flow<Map<String, String>> =
+        dao.observeRichUiStates(messageId).map { rows ->
+            rows.associate { it.blockId to it.stateJson }
+        }
+
+    override suspend fun saveRichUiState(messageId: String, blockId: String, stateJson: String) {
+        ensureMigrated()
+        dao.upsertRichUiState(
+            RichUiStateEntity(
+                messageId = messageId,
+                blockId = blockId,
+                stateJson = stateJson,
+                updatedAtMs = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    override suspend fun saveSnippet(sessionId: String, snippetId: String, title: String, content: String) {
+        ensureMigrated()
+        writeMutex.withLock {
+            ensureSessionRowExists(sessionId)
+            dao.upsertSavedAnswer(
+                SavedAnswerEntity(
+                    id = snippetId,
+                    sessionId = sessionId,
+                    title = title.take(80).ifBlank { "Pinned Snippet" },
+                    content = content,
+                    savedAtMs = System.currentTimeMillis(),
+                ),
+            )
+        }
+    }
+
+    override suspend fun saveDocChunks(sessionId: String, docName: String, chunks: List<String>) {
+        if (chunks.isEmpty()) return
+        ensureMigrated()
+        writeMutex.withLock {
+            ensureSessionRowExists(sessionId)
+            val now = System.currentTimeMillis()
+            dao.insertDocChunks(
+                chunks.mapIndexed { idx, chunk ->
+                    DocChunkEntity(
+                        sessionId = sessionId,
+                        docName = docName,
+                        chunkIndex = idx,
+                        content = chunk,
+                        createdAtMs = now,
+                    )
+                },
+            )
+        }
+    }
+
+    override suspend fun searchDocChunks(sessionId: String, query: String, limit: Int): List<Pair<String, String>> {
+        ensureMigrated()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val escapedLike = "%" + trimmed
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_") + "%"
+        val ftsMatch = buildFtsMatchQuery(trimmed)
+        val rows = if (ftsMatch != null) {
+            runCatching { dao.searchDocChunksFts(sessionId, ftsMatch, limit) }
+                .getOrElse { dao.searchDocChunksLike(sessionId, escapedLike, limit) }
+        } else {
+            dao.searchDocChunksLike(sessionId, escapedLike, limit)
+        }
+        return rows.map { "${it.docName} #${it.chunkIndex + 1}" to it.content }
+    }
+
     private suspend fun ensureSessionRowExists(sessionId: String) {
         if (dao.getSession(sessionId) == null) {
             dao.upsertSession(
@@ -438,7 +511,11 @@ class RoomMemoryRepository(
         .map { rows -> rows.map { it.toDomain() } }
         .stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override suspend fun addMemory(content: String, category: MemoryCategory): MemoryEntry? {
+    override suspend fun addMemory(
+        content: String,
+        category: MemoryCategory,
+        sourceSessionId: String?,
+    ): MemoryEntry? {
         ensureMigrated()
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return null
@@ -457,6 +534,7 @@ class RoomMemoryRepository(
             useCount = 1,
             lastUsedAtMs = System.currentTimeMillis(),
             section = MemoryPolicy.sectionLabel(category),
+            sourceSessionId = sourceSessionId,
         )
         dao.upsertMemory(entry.toEntity())
         return entry
@@ -505,6 +583,7 @@ class RoomMemoryRepository(
         consolidatedInto = consolidatedInto,
         isSummary = isSummary,
         section = section,
+        sourceSessionId = sourceSessionId,
     )
 
     private fun MemoryEntry.toEntity(): MemoryEntity = MemoryEntity(
@@ -518,6 +597,7 @@ class RoomMemoryRepository(
         consolidatedInto = consolidatedInto,
         isSummary = isSummary,
         section = section.ifBlank { MemoryPolicy.sectionLabel(category) },
+        sourceSessionId = sourceSessionId,
     )
 
     private suspend fun ensureMigrated() {

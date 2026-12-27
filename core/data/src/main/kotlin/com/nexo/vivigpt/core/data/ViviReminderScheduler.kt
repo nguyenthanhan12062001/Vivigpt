@@ -29,10 +29,13 @@ import java.util.concurrent.TimeUnit
  */
 object ViviReminderScheduler {
     const val CHANNEL_ID = "vivi_reminders"
+    const val EXTRA_REMINDER_AI_PROMPT = "vivi_extra_reminder_ai_prompt"
+    const val EXTRA_REMINDER_TEXT = "vivi_extra_reminder_text"
     internal const val KEY_ID = "reminder_id"
     internal const val KEY_TEXT = "reminder_text"
     internal const val KEY_REPEAT = "reminder_repeat"
     internal const val KEY_TRIGGER_MS = "reminder_trigger_ms"
+    internal const val KEY_AI_PROMPT = "reminder_ai_prompt"
 
     private fun workName(id: String): String = "vivi_reminder_$id"
 
@@ -75,6 +78,7 @@ object ViviReminderScheduler {
             .putString(KEY_TEXT, record.text)
             .putString(KEY_REPEAT, record.repeat.name)
             .putLong(KEY_TRIGGER_MS, record.triggerAtMs)
+            .putString(KEY_AI_PROMPT, record.aiPrompt)
             .build()
         val request = OneTimeWorkRequestBuilder<ReminderNotificationWorker>()
             .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
@@ -118,11 +122,19 @@ class ReminderNotificationWorker(
             ?.let { runCatching { ReminderRepeat.valueOf(it) }.getOrNull() }
             ?: ReminderRepeat.NONE
         val triggerMs = inputData.getLong(ViviReminderScheduler.KEY_TRIGGER_MS, System.currentTimeMillis())
+        val aiPrompt = inputData.getString(ViviReminderScheduler.KEY_AI_PROMPT).orEmpty().trim()
 
         ViviReminderScheduler.ensureChannel(applicationContext)
         if (ViviReminderScheduler.notificationsAllowed(applicationContext)) {
             val launchIntent = applicationContext.packageManager
                 .getLaunchIntentForPackage(applicationContext.packageName)
+                ?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    if (aiPrompt.isNotBlank()) {
+                        putExtra(ViviReminderScheduler.EXTRA_REMINDER_AI_PROMPT, aiPrompt)
+                        putExtra(ViviReminderScheduler.EXTRA_REMINDER_TEXT, text)
+                    }
+                }
             val contentIntent = launchIntent?.let {
                 PendingIntent.getActivity(
                     applicationContext,
@@ -131,6 +143,7 @@ class ReminderNotificationWorker(
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             }
+            val bigText = if (aiPrompt.isNotBlank()) "$text\n\nAI: $aiPrompt" else text
             val notification = NotificationCompat.Builder(
                 applicationContext,
                 ViviReminderScheduler.CHANNEL_ID,
@@ -138,7 +151,7 @@ class ReminderNotificationWorker(
                 .setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle("ViviGPT")
                 .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true)
                 .apply {
@@ -151,7 +164,14 @@ class ReminderNotificationWorker(
         }
 
         if (repeat != ReminderRepeat.NONE) {
-            val record = ReminderRecord(id = id, text = text, triggerAtMs = triggerMs, repeat = repeat, enabled = true)
+            val record = ReminderRecord(
+                id = id,
+                text = text,
+                triggerAtMs = triggerMs,
+                repeat = repeat,
+                enabled = true,
+                aiPrompt = aiPrompt,
+            )
             ReminderTimeResolver.nextTriggerAfter(record, System.currentTimeMillis() + 5_000L)?.let { nextMs ->
                 ViviReminderScheduler.schedule(applicationContext, record.copy(triggerAtMs = nextMs))
             }

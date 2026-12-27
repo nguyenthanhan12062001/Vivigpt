@@ -128,6 +128,10 @@ fun ViviNavHost(
             MemoryScreen(
                 viewModel = settingsViewModel,
                 onBack = { navController.popBackStack() },
+                onOpenSession = { sessionId ->
+                    chatViewModel.onEvent(ChatUiEvent.OpenSession(sessionId))
+                    navController.popBackStack(route = ChatRoute(), inclusive = false)
+                },
             )
         }
 
